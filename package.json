@@ -1,0 +1,28 @@
+{
+  "name": "jaazex-erp-monorepo",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Commercial Multi-Tenant SaaS ERP Platform by Jaazex Technologies",
+  "workspaces": [
+    "backend",
+    "frontend"
+  ],
+  "scripts": {
+    "dev": "concurrently -k -p \"[{name}]\" -n \"BACKEND,FRONTEND\" -c \"blue.bold,green.bold\" \"npm run dev -w backend\" \"npm run dev -w frontend\"",
+    "dev:backend": "npm run dev -w backend",
+    "dev:frontend": "npm run dev -w frontend",
+    "build": "npm run build -w backend && npm run build -w frontend",
+    "build:backend": "npm run build -w backend",
+    "build:frontend": "npm run build -w frontend",
+    "type-check": "npm run type-check -w backend && npm run type-check -w frontend",
+    "type-check:backend": "npm run type-check -w backend",
+    "type-check:frontend": "npm run type-check -w frontend",
+    "lint": "npm run lint -w backend && npm run lint -w frontend",
+    "test": "npm run test -w backend"
+  },
+  "devDependencies": {
+    "concurrently": "^9.2.4"
+  },
+  "author": "Jaazex Technologies",
+  "license": "UNLICENSED"
+}

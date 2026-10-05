@@ -1,0 +1,21 @@
+// Prisma Schema for Jaazex ERP
+// Multi-Tenant SaaS Platform
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// Foundation Health check & heartbeat log model
+model SystemHealthCheck {
+  id        String   @id @default(uuid())
+  status    String   @default("HEALTHY")
+  checkedAt DateTime @default(now())
+  metadata  Json?
+
+  @@map("system_health_checks")
+}
