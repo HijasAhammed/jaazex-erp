@@ -1,0 +1,1096 @@
+// Prisma Schema for Jaazex ERP
+// Multi-Tenant SaaS Platform
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// Foundation Health check & heartbeat log model (Phase 1)
+model SystemHealthCheck {
+  id        String   @id @default(uuid())
+  status    String   @default("HEALTHY")
+  checkedAt DateTime @default(now())
+  metadata  Json?
+
+  @@map("system_health_checks")
+}
+
+// ==========================================
+// Phase 2: Multi-Tenant Authentication & Security
+// ==========================================
+
+model CompanySequence {
+  country      String   @id // 'INDIA', 'UAE'
+  lastSequence Int      @default(0)
+  updatedAt    DateTime @updatedAt
+
+  @@map("company_sequences")
+}
+
+model Company {
+  id          String   @id @default(uuid())
+  companyCode String   @unique // Human-readable unique code: JZX-IND-000001 or JZX-UAE-000001
+  name        String
+  country     String // 'INDIA', 'UAE'
+  currency    String   @default("INR") // INR for INDIA, AED for UAE
+  status      String   @default("ACTIVE") // ACTIVE, SUSPENDED, PENDING
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  users               User[]
+  activationCodes     ActivationCode[]
+  auditLogs           AuditLog[]
+  subscription        CompanySubscription?
+  moduleOverrides     CompanyModuleOverride[]
+  tenantSequences     TenantSequence[]
+  customers           Customer[]
+  suppliers           Supplier[]
+  productCategories   ProductCategory[]
+  unitsOfMeasure      UnitOfMeasure[]
+  products            Product[]
+  warehouses          Warehouse[]
+  inventoryStocks     InventoryStock[]
+  stockMovements      StockMovement[]
+  stockTransfers      StockTransfer[]
+  salesOrders         SalesOrder[]
+  salesInvoices       SalesInvoice[]
+  customerPayments    CustomerPayment[]
+  state               String?
+  gstin               String?
+  trn                 String?
+  taxRegistrationType String?
+  taxConfig           CompanyTaxConfig?
+  taxCategories       TaxCategory[]
+  purchaseOrders      PurchaseOrder[]
+  goodsReceipts       GoodsReceipt[]
+  supplierInvoices    SupplierInvoice[]
+  supplierPayments    SupplierPayment[]
+
+  @@index([companyCode])
+  @@index([country])
+  @@index([status])
+  @@map("companies")
+}
+
+model Role {
+  id          String   @id @default(uuid())
+  name        String   @unique // SUPER_ADMIN, COMPANY_ADMIN, MANAGER, EMPLOYEE
+  description String?
+  isSystem    Boolean  @default(true)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  users           User[]
+  rolePermissions RolePermission[]
+
+  @@map("roles")
+}
+
+model Permission {
+  id          String   @id @default(uuid())
+  name        String   @unique // e.g., 'users.read', 'users.create', 'invoices.read', etc.
+  module      String // e.g., 'users', 'invoices', 'inventory', etc.
+  description String?
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  rolePermissions RolePermission[]
+
+  @@index([module])
+  @@map("permissions")
+}
+
+model RolePermission {
+  id           String   @id @default(uuid())
+  roleId       String
+  permissionId String
+  createdAt    DateTime @default(now())
+
+  role       Role       @relation(fields: [roleId], references: [id], onDelete: Cascade)
+  permission Permission @relation(fields: [permissionId], references: [id], onDelete: Cascade)
+
+  @@unique([roleId, permissionId])
+  @@index([roleId])
+  @@index([permissionId])
+  @@map("role_permissions")
+}
+
+model User {
+  id           String    @id @default(uuid())
+  companyId    String
+  email        String    @unique
+  passwordHash String
+  fullName     String
+  roleId       String
+  status       String    @default("ACTIVE") // ACTIVE, INACTIVE, SUSPENDED
+  lastLoginAt  DateTime?
+  createdAt    DateTime  @default(now())
+  updatedAt    DateTime  @updatedAt
+
+  company                  Company           @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  role                     Role              @relation(fields: [roleId], references: [id])
+  refreshTokens            RefreshToken[]
+  auditLogs                AuditLog[]
+  performedMovements       StockMovement[]
+  createdTransfers         StockTransfer[]
+  createdSalesOrders       SalesOrder[]
+  createdSalesInvoices     SalesInvoice[]
+  createdCustomerPayments  CustomerPayment[]
+  // Purchase related relations
+  createdPurchaseOrders    PurchaseOrder[]
+  receivedGoodsReceipts    GoodsReceipt[]
+  createdSupplierInvoices  SupplierInvoice[]
+  recordedSupplierPayments SupplierPayment[]
+
+  @@index([companyId])
+  @@index([email])
+  @@index([status])
+  @@map("users")
+}
+
+model RefreshToken {
+  id        String   @id @default(uuid())
+  userId    String
+  tokenHash String   @unique // SHA-256 hash of refresh token
+  familyId  String? // Family ID for token rotation & reuse detection
+  isRevoked Boolean  @default(false)
+  expiresAt DateTime
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  ipAddress String?
+  userAgent String?
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@index([tokenHash])
+  @@index([expiresAt])
+  @@map("refresh_tokens")
+}
+
+model ActivationCode {
+  id                  String    @id @default(uuid())
+  codeHash            String    @unique // Secure hash of the code (HMAC-SHA256 with salt)
+  status              String    @default("ACTIVE") // ACTIVE, CONSUMED, EXPIRED, REVOKED
+  maxUses             Int       @default(1)
+  usedCount           Int       @default(0)
+  expiresAt           DateTime?
+  consumedAt          DateTime?
+  consumedByCompanyId String?
+  createdAt           DateTime  @default(now())
+  updatedAt           DateTime  @updatedAt
+
+  consumedByCompany Company? @relation(fields: [consumedByCompanyId], references: [id])
+
+  @@index([codeHash])
+  @@index([status])
+  @@map("activation_codes")
+}
+
+model AuditLog {
+  id        String   @id @default(uuid())
+  companyId String?
+  userId    String?
+  event     String // LOGIN_SUCCESS, LOGIN_FAILED, LOGOUT, etc.
+  details   Json?
+  ipAddress String?
+  userAgent String?
+  createdAt DateTime @default(now())
+
+  company Company? @relation(fields: [companyId], references: [id], onDelete: SetNull)
+  user    User?    @relation(fields: [userId], references: [id], onDelete: SetNull)
+
+  @@index([companyId])
+  @@index([userId])
+  @@index([event])
+  @@index([createdAt])
+  @@map("audit_logs")
+}
+
+// ==========================================
+// Phase 4A: SaaS Plans & Module Entitlements
+// ==========================================
+
+model Plan {
+  id          String   @id @default(uuid())
+  code        String   @unique // STARTER, PROFESSIONAL, ENTERPRISE
+  name        String
+  description String?
+  isActive    Boolean  @default(true)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  planModules          PlanModule[]
+  companySubscriptions CompanySubscription[]
+
+  @@map("plans")
+}
+
+model Module {
+  id          String   @id @default(uuid())
+  code        String   @unique // dashboard, customers, suppliers, sales, purchases, invoices, payments, expenses, products, inventory, stock_movement, accounts, reports, users, roles_permissions, settings
+  name        String
+  description String?
+  category    String   @default("CORE") // CORE, COMMERCIAL, LOGISTICS, FINANCE, ADMIN
+  isActive    Boolean  @default(true)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  planModules      PlanModule[]
+  companyOverrides CompanyModuleOverride[]
+
+  @@map("modules")
+}
+
+model PlanModule {
+  id        String   @id @default(uuid())
+  planId    String
+  moduleId  String
+  enabled   Boolean  @default(true)
+  createdAt DateTime @default(now())
+
+  plan   Plan   @relation(fields: [planId], references: [id], onDelete: Cascade)
+  module Module @relation(fields: [moduleId], references: [id], onDelete: Cascade)
+
+  @@unique([planId, moduleId])
+  @@index([planId])
+  @@index([moduleId])
+  @@map("plan_modules")
+}
+
+model CompanySubscription {
+  id        String    @id @default(uuid())
+  companyId String    @unique
+  planId    String
+  status    String    @default("ACTIVE") // ACTIVE, EXPIRED, CANCELLED
+  startDate DateTime  @default(now())
+  endDate   DateTime?
+  createdAt DateTime  @default(now())
+  updatedAt DateTime  @updatedAt
+
+  company Company @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  plan    Plan    @relation(fields: [planId], references: [id])
+
+  @@index([companyId])
+  @@index([planId])
+  @@index([status])
+  @@map("company_subscriptions")
+}
+
+model CompanyModuleOverride {
+  id        String   @id @default(uuid())
+  companyId String
+  moduleId  String
+  enabled   Boolean // explicitly true or false
+  reason    String?
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  company Company @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  module  Module  @relation(fields: [moduleId], references: [id], onDelete: Cascade)
+
+  @@unique([companyId, moduleId])
+  @@index([companyId])
+  @@index([moduleId])
+  @@map("company_module_overrides")
+}
+
+// ==========================================
+// Phase 4B-1: Core ERP Master Data
+// ==========================================
+
+model TenantSequence {
+  id           String   @id @default(uuid())
+  companyId    String
+  entityType   String // 'CUSTOMER', 'SUPPLIER', 'PRODUCT_CATEGORY', 'UNIT', 'PRODUCT', 'WAREHOUSE', 'STOCK_TRANSFER'
+  lastSequence Int      @default(0)
+  updatedAt    DateTime @updatedAt
+
+  company Company @relation(fields: [companyId], references: [id], onDelete: Cascade)
+
+  @@unique([companyId, entityType])
+  @@index([companyId])
+  @@map("tenant_sequences")
+}
+
+model Customer {
+  id                    String   @id @default(uuid())
+  companyId             String
+  customerCode          String
+  name                  String
+  legalName             String?
+  customerType          String   @default("BUSINESS") // INDIVIDUAL, BUSINESS
+  email                 String?
+  phone                 String?
+  alternatePhone        String?
+  website               String?
+  billingAddress        String?
+  shippingAddress       String?
+  city                  String?
+  state                 String?
+  postalCode            String?
+  country               String   @default("INDIA")
+  taxRegistrationNumber String?
+  taxRegistrationType   String?
+  gstin                 String?
+  trn                   String?
+  currency              String   @default("INR")
+  creditLimit           Decimal? @db.Decimal(15, 2)
+  paymentTermsDays      Int      @default(30)
+  notes                 String?
+  isActive              Boolean  @default(true)
+  createdAt             DateTime @default(now())
+  updatedAt             DateTime @updatedAt
+
+  company          Company           @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  salesOrders      SalesOrder[]
+  salesInvoices    SalesInvoice[]
+  customerPayments CustomerPayment[]
+
+  @@unique([companyId, customerCode])
+  @@index([companyId])
+  @@index([customerCode])
+  @@index([name])
+  @@index([email])
+  @@index([phone])
+  @@index([isActive])
+  @@map("customers")
+}
+
+model Supplier {
+  id                    String   @id @default(uuid())
+  companyId             String
+  supplierCode          String
+  name                  String
+  legalName             String?
+  supplierType          String   @default("BUSINESS") // INDIVIDUAL, BUSINESS
+  email                 String?
+  phone                 String?
+  alternatePhone        String?
+  website               String?
+  billingAddress        String?
+  shippingAddress       String?
+  city                  String?
+  state                 String?
+  postalCode            String?
+  country               String   @default("INDIA")
+  taxRegistrationNumber String?
+  taxRegistrationType   String?
+  currency              String   @default("INR")
+  paymentTermsDays      Int      @default(30)
+  notes                 String?
+  isActive              Boolean  @default(true)
+  createdAt             DateTime @default(now())
+  updatedAt             DateTime @updatedAt
+
+  company Company @relation(fields: [companyId], references: [id], onDelete: Cascade)
+
+  // New relations for purchasing
+  purchaseOrders   PurchaseOrder[]
+  supplierInvoices SupplierInvoice[]
+  supplierPayments SupplierPayment[]
+
+  @@unique([companyId, supplierCode])
+  @@index([companyId])
+  @@index([supplierCode])
+  @@index([name])
+  @@index([email])
+  @@index([phone])
+  @@index([isActive])
+  @@map("suppliers")
+}
+
+model ProductCategory {
+  id          String   @id @default(uuid())
+  companyId   String
+  code        String
+  name        String
+  description String?
+  isActive    Boolean  @default(true)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  company  Company   @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  products Product[]
+
+  @@unique([companyId, code])
+  @@unique([companyId, name])
+  @@index([companyId])
+  @@index([code])
+  @@index([name])
+  @@index([isActive])
+  @@map("product_categories")
+}
+
+model UnitOfMeasure {
+  id          String   @id @default(uuid())
+  companyId   String
+  code        String
+  name        String
+  symbol      String
+  description String?
+  isActive    Boolean  @default(true)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  company  Company   @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  products Product[]
+
+  @@unique([companyId, code])
+  @@index([companyId])
+  @@index([code])
+  @@index([name])
+  @@index([isActive])
+  @@map("units_of_measure")
+}
+
+model Product {
+  id             String   @id @default(uuid())
+  companyId      String
+  sku            String
+  name           String
+  description    String?
+  categoryId     String
+  unitId         String
+  productType    String   @default("GOODS") // GOODS, SERVICE
+  barcode        String?
+  brand          String?
+  hsnSac         String?
+  taxCategory    String?  @default("GST_STANDARD")
+  defaultTaxRate Decimal  @default(18) @db.Decimal(5, 2)
+  purchasePrice  Decimal  @default(0) @db.Decimal(15, 2)
+  sellingPrice   Decimal  @default(0) @db.Decimal(15, 2)
+  currency       String   @default("INR")
+  reorderLevel   Int      @default(0)
+  isStockTracked Boolean  @default(true)
+  isActive       Boolean  @default(true)
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+
+  company              Company               @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  category             ProductCategory       @relation(fields: [categoryId], references: [id])
+  unit                 UnitOfMeasure         @relation(fields: [unitId], references: [id])
+  stocks               InventoryStock[]
+  movements            StockMovement[]
+  transfers            StockTransfer[]
+  salesOrderLines      SalesOrderLine[]      @relation("SalesOrderLineProduct")
+  salesInvoiceLines    SalesInvoiceLine[]    @relation("SalesInvoiceLineProduct")
+  // Purchase related relations
+  purchaseOrderLines   PurchaseOrderLine[]
+  goodsReceiptLines    GoodsReceiptLine[]
+  supplierInvoiceLines SupplierInvoiceLine[]
+
+  @@unique([companyId, sku])
+  @@index([companyId])
+  @@index([sku])
+  @@index([name])
+  @@index([categoryId])
+  @@index([unitId])
+  @@index([barcode])
+  @@index([isActive])
+  @@map("products")
+}
+
+// ==========================================
+// Phase 4B-2: Real Inventory & Warehousing
+// ==========================================
+
+model Warehouse {
+  id            String   @id @default(uuid())
+  companyId     String
+  warehouseCode String
+  name          String
+  description   String?
+  address       String?
+  city          String?
+  state         String?
+  postalCode    String?
+  country       String   @default("INDIA")
+  isPrimary     Boolean  @default(false)
+  isActive      Boolean  @default(true)
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+
+  company        Company             @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  locations      WarehouseLocation[]
+  stocks         InventoryStock[]
+  movements      StockMovement[]
+  transfersFrom  StockTransfer[]     @relation("SourceWarehouse")
+  transfersTo    StockTransfer[]     @relation("DestinationWarehouse")
+  salesOrders    SalesOrder[]        @relation("SalesOrderWarehouse")
+  salesInvoices  SalesInvoice[]      @relation("SalesInvoiceWarehouse")
+  // Purchase related relations
+  purchaseOrders PurchaseOrder[]
+  goodsReceipts  GoodsReceipt[]
+
+  @@unique([companyId, warehouseCode])
+  @@index([companyId])
+  @@index([warehouseCode])
+  @@index([name])
+  @@index([isPrimary])
+  @@index([isActive])
+  @@map("warehouses")
+}
+
+model WarehouseLocation {
+  id          String   @id @default(uuid())
+  warehouseId String
+  code        String
+  name        String
+  description String?
+  isActive    Boolean  @default(true)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  warehouse     Warehouse        @relation(fields: [warehouseId], references: [id], onDelete: Cascade)
+  stocks        InventoryStock[]
+  movements     StockMovement[]
+  transfersFrom StockTransfer[]  @relation("SourceLocation")
+  transfersTo   StockTransfer[]  @relation("DestinationLocation")
+
+  @@unique([warehouseId, code])
+  @@index([warehouseId])
+  @@index([code])
+  @@index([isActive])
+  @@map("warehouse_locations")
+}
+
+model InventoryStock {
+  id               String    @id @default(uuid())
+  companyId        String
+  productId        String
+  warehouseId      String
+  locationId       String?
+  quantity         Decimal   @default(0) @db.Decimal(15, 4)
+  reservedQuantity Decimal   @default(0) @db.Decimal(15, 4)
+  reorderLevel     Int?
+  averageCost      Decimal   @default(0) @db.Decimal(15, 4)
+  lastMovementAt   DateTime?
+  createdAt        DateTime  @default(now())
+  updatedAt        DateTime  @updatedAt
+
+  company   Company            @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  product   Product            @relation(fields: [productId], references: [id], onDelete: Cascade)
+  warehouse Warehouse          @relation(fields: [warehouseId], references: [id], onDelete: Cascade)
+  location  WarehouseLocation? @relation(fields: [locationId], references: [id], onDelete: SetNull)
+
+  @@index([companyId])
+  @@index([productId])
+  @@index([warehouseId])
+  @@index([locationId])
+  @@map("inventory_stocks")
+}
+
+model StockMovement {
+  id                String   @id @default(uuid())
+  companyId         String
+  productId         String
+  warehouseId       String
+  locationId        String?
+  movementType      String // OPENING, RECEIPT, ISSUE, TRANSFER_OUT, TRANSFER_IN, ADJUSTMENT_IN, ADJUSTMENT_OUT, RETURN_IN, RETURN_OUT
+  quantity          Decimal  @db.Decimal(15, 4)
+  unitCost          Decimal  @default(0) @db.Decimal(15, 4)
+  referenceType     String?
+  referenceId       String?
+  reason            String?
+  balanceBefore     Decimal  @db.Decimal(15, 4)
+  balanceAfter      Decimal  @db.Decimal(15, 4)
+  performedByUserId String
+  createdAt         DateTime @default(now())
+
+  company     Company            @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  product     Product            @relation(fields: [productId], references: [id], onDelete: Cascade)
+  warehouse   Warehouse          @relation(fields: [warehouseId], references: [id], onDelete: Cascade)
+  location    WarehouseLocation? @relation(fields: [locationId], references: [id], onDelete: SetNull)
+  performedBy User               @relation(fields: [performedByUserId], references: [id])
+
+  @@index([companyId])
+  @@index([productId])
+  @@index([warehouseId])
+  @@index([locationId])
+  @@index([movementType])
+  @@index([referenceId])
+  @@index([performedByUserId])
+  @@index([createdAt])
+  @@map("stock_movements")
+}
+
+model StockTransfer {
+  id                     String    @id @default(uuid())
+  companyId              String
+  transferCode           String
+  productId              String
+  sourceWarehouseId      String
+  sourceLocationId       String?
+  destinationWarehouseId String
+  destinationLocationId  String?
+  quantity               Decimal   @db.Decimal(15, 4)
+  status                 String    @default("COMPLETED") // COMPLETED, CANCELLED
+  reason                 String?
+  createdByUserId        String
+  createdAt              DateTime  @default(now())
+  completedAt            DateTime?
+
+  company              Company            @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  product              Product            @relation(fields: [productId], references: [id], onDelete: Cascade)
+  sourceWarehouse      Warehouse          @relation("SourceWarehouse", fields: [sourceWarehouseId], references: [id])
+  sourceLocation       WarehouseLocation? @relation("SourceLocation", fields: [sourceLocationId], references: [id])
+  destinationWarehouse Warehouse          @relation("DestinationWarehouse", fields: [destinationWarehouseId], references: [id])
+  destinationLocation  WarehouseLocation? @relation("DestinationLocation", fields: [destinationLocationId], references: [id])
+  createdBy            User               @relation(fields: [createdByUserId], references: [id])
+
+  @@unique([companyId, transferCode])
+  @@index([companyId])
+  @@index([transferCode])
+  @@index([productId])
+  @@index([sourceWarehouseId])
+  @@index([destinationWarehouseId])
+  @@index([status])
+  @@index([createdAt])
+  @@map("stock_transfers")
+}
+
+// ==========================================
+// Phase 4B-3: Sales Orders, Invoices & Payments
+// ==========================================
+
+model SalesOrder {
+  id              String   @id @default(uuid())
+  companyId       String
+  orderNumber     String // JZX-SO-000001
+  customerId      String
+  orderDate       DateTime @default(now())
+  status          String   @default("DRAFT") // DRAFT, CONFIRMED, INVOICED, CANCELLED
+  warehouseId     String?
+  currency        String   @default("INR")
+  subtotal        Decimal  @default(0) @db.Decimal(15, 2)
+  discountAmount  Decimal  @default(0) @db.Decimal(15, 2)
+  totalAmount     Decimal  @default(0) @db.Decimal(15, 2)
+  notes           String?
+  createdByUserId String
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+
+  company   Company          @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  customer  Customer         @relation(fields: [customerId], references: [id])
+  warehouse Warehouse?       @relation("SalesOrderWarehouse", fields: [warehouseId], references: [id])
+  createdBy User             @relation(fields: [createdByUserId], references: [id])
+  lines     SalesOrderLine[]
+  invoices  SalesInvoice[]
+
+  @@unique([companyId, orderNumber])
+  @@index([companyId])
+  @@index([customerId])
+  @@index([status])
+  @@index([orderDate])
+  @@map("sales_orders")
+}
+
+model SalesOrderLine {
+  id             String  @id @default(uuid())
+  salesOrderId   String
+  productId      String
+  description    String?
+  quantity       Decimal @db.Decimal(15, 4)
+  unitPrice      Decimal @db.Decimal(15, 2)
+  discountAmount Decimal @default(0) @db.Decimal(15, 2)
+  lineTotal      Decimal @db.Decimal(15, 2)
+
+  salesOrder SalesOrder @relation(fields: [salesOrderId], references: [id], onDelete: Cascade)
+  product    Product    @relation("SalesOrderLineProduct", fields: [productId], references: [id])
+
+  @@index([salesOrderId])
+  @@index([productId])
+  @@map("sales_order_lines")
+}
+
+model SalesInvoice {
+  id              String    @id @default(uuid())
+  companyId       String
+  invoiceNumber   String // JZX-INV-000001
+  customerId      String
+  salesOrderId    String?
+  invoiceDate     DateTime  @default(now())
+  dueDate         DateTime
+  status          String    @default("DRAFT") // DRAFT, FINALIZED, PARTIALLY_PAID, PAID, CANCELLED
+  warehouseId     String?
+  currency        String    @default("INR")
+  subtotal        Decimal   @default(0) @db.Decimal(15, 2)
+  discountAmount  Decimal   @default(0) @db.Decimal(15, 2)
+  taxRegime       String?   @default("GST") // GST, VAT, NONE
+  taxTreatment    String?   @default("INTRA_STATE") // INTRA_STATE, INTER_STATE, EXPORT, STANDARD_VAT, ZERO_RATED, EXEMPT
+  pricingMode     String    @default("TAX_EXCLUSIVE") // TAX_EXCLUSIVE, TAX_INCLUSIVE
+  taxableAmount   Decimal   @default(0) @db.Decimal(15, 2)
+  totalTax        Decimal   @default(0) @db.Decimal(15, 2)
+  cgstTotal       Decimal   @default(0) @db.Decimal(15, 2)
+  sgstTotal       Decimal   @default(0) @db.Decimal(15, 2)
+  igstTotal       Decimal   @default(0) @db.Decimal(15, 2)
+  vatTotal        Decimal   @default(0) @db.Decimal(15, 2)
+  sellerGstin     String?
+  sellerTrn       String?
+  customerGstin   String?
+  customerTrn     String?
+  totalAmount     Decimal   @default(0) @db.Decimal(15, 2)
+  paidAmount      Decimal   @default(0) @db.Decimal(15, 2)
+  balanceAmount   Decimal   @default(0) @db.Decimal(15, 2)
+  notes           String?
+  createdByUserId String
+  finalizedAt     DateTime?
+  createdAt       DateTime  @default(now())
+  updatedAt       DateTime  @updatedAt
+
+  company    Company            @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  customer   Customer           @relation(fields: [customerId], references: [id])
+  salesOrder SalesOrder?        @relation(fields: [salesOrderId], references: [id])
+  warehouse  Warehouse?         @relation("SalesInvoiceWarehouse", fields: [warehouseId], references: [id])
+  createdBy  User               @relation(fields: [createdByUserId], references: [id])
+  lines      SalesInvoiceLine[]
+  payments   CustomerPayment[]
+
+  @@unique([companyId, invoiceNumber])
+  @@index([companyId])
+  @@index([customerId])
+  @@index([salesOrderId])
+  @@index([status])
+  @@index([invoiceDate])
+  @@index([dueDate])
+  @@map("sales_invoices")
+}
+
+model SalesInvoiceLine {
+  id             String  @id @default(uuid())
+  salesInvoiceId String
+  productId      String
+  description    String?
+  quantity       Decimal @db.Decimal(15, 4)
+  unitPrice      Decimal @db.Decimal(15, 2)
+  discountAmount Decimal @default(0) @db.Decimal(15, 2)
+  hsnSac         String?
+  taxCategory    String?
+  taxRate        Decimal @default(0) @db.Decimal(5, 2)
+  taxableAmount  Decimal @default(0) @db.Decimal(15, 2)
+  cgstRate       Decimal @default(0) @db.Decimal(5, 2)
+  cgstAmount     Decimal @default(0) @db.Decimal(15, 2)
+  sgstRate       Decimal @default(0) @db.Decimal(5, 2)
+  sgstAmount     Decimal @default(0) @db.Decimal(15, 2)
+  igstRate       Decimal @default(0) @db.Decimal(5, 2)
+  igstAmount     Decimal @default(0) @db.Decimal(15, 2)
+  vatRate        Decimal @default(0) @db.Decimal(5, 2)
+  vatAmount      Decimal @default(0) @db.Decimal(15, 2)
+  totalTax       Decimal @default(0) @db.Decimal(15, 2)
+  lineTotal      Decimal @db.Decimal(15, 2)
+
+  salesInvoice SalesInvoice @relation(fields: [salesInvoiceId], references: [id], onDelete: Cascade)
+  product      Product      @relation("SalesInvoiceLineProduct", fields: [productId], references: [id])
+
+  @@index([salesInvoiceId])
+  @@index([productId])
+  @@map("sales_invoice_lines")
+}
+
+model CustomerPayment {
+  id              String   @id @default(uuid())
+  companyId       String
+  paymentNumber   String // JZX-PAY-000001
+  customerId      String
+  salesInvoiceId  String
+  paymentDate     DateTime @default(now())
+  amount          Decimal  @db.Decimal(15, 2)
+  currency        String   @default("INR")
+  paymentMethod   String   @default("BANK_TRANSFER") // CASH, BANK_TRANSFER, CHEQUE, UPI, CARD, OTHER
+  referenceNumber String?
+  notes           String?
+  createdByUserId String
+  createdAt       DateTime @default(now())
+
+  company      Company      @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  customer     Customer     @relation(fields: [customerId], references: [id])
+  salesInvoice SalesInvoice @relation(fields: [salesInvoiceId], references: [id])
+  createdBy    User         @relation(fields: [createdByUserId], references: [id])
+
+  @@unique([companyId, paymentNumber])
+  @@index([companyId])
+  @@index([customerId])
+  @@index([salesInvoiceId])
+  @@index([paymentDate])
+  @@map("customer_payments")
+}
+
+// ==========================================
+// Phase 4C: Tax Configuration & Tax Engine Models
+// ==========================================
+
+model CompanyTaxConfig {
+  id                    String   @id @default(uuid())
+  companyId             String   @unique
+  taxRegime             String   @default("GST") // GST, VAT, NONE
+  state                 String? // State for India (e.g., 'Kerala', 'Maharashtra')
+  gstin                 String? // India 15-character GSTIN
+  trn                   String? // UAE 15-digit TRN
+  taxRegistrationType   String? // REGULAR, COMPOSITION, UNREGISTERED
+  taxRegistrationStatus String   @default("ACTIVE") // ACTIVE, INACTIVE, PENDING
+  taxInclusivePricing   Boolean  @default(false)
+  defaultTaxCategory    String?  @default("GST_STANDARD")
+  isRegistered          Boolean  @default(true)
+  createdAt             DateTime @default(now())
+  updatedAt             DateTime @updatedAt
+
+  company Company @relation(fields: [companyId], references: [id], onDelete: Cascade)
+
+  @@index([companyId])
+  @@map("company_tax_configs")
+}
+
+model TaxCategory {
+  id          String   @id @default(uuid())
+  companyId   String
+  code        String // GST_STANDARD, GST_REDUCED, GST_ZERO_RATED, GST_EXEMPT, VAT_STANDARD, VAT_ZERO_RATED, VAT_EXEMPT
+  name        String
+  taxRegime   String // GST, VAT
+  rate        Decimal  @db.Decimal(5, 2) // 18.00, 5.00, 0.00
+  description String?
+  isSystem    Boolean  @default(true)
+  isActive    Boolean  @default(true)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  company Company @relation(fields: [companyId], references: [id], onDelete: Cascade)
+
+  @@unique([companyId, code])
+  @@index([companyId])
+  @@map("tax_categories")
+}
+
+// ==========================================
+// Phase 4D-1: Purchasing, Supplier Invoices & Payments
+// ==========================================
+
+model PurchaseOrder {
+  id                   String    @id @default(uuid())
+  companyId            String
+  poNumber             String    @unique // JZX-PO-000001
+  supplierId           String
+  warehouseId          String?
+  orderDate            DateTime  @default(now())
+  expectedDeliveryDate DateTime?
+  status               String    @default("DRAFT") // DRAFT, CONFIRMED, PARTIALLY_RECEIVED, RECEIVED, CLOSED, CANCELLED
+  currency             String    @default("INR")
+  subtotal             Decimal   @default(0) @db.Decimal(15, 2)
+  discountAmount       Decimal   @default(0) @db.Decimal(15, 2)
+  totalAmount          Decimal   @default(0) @db.Decimal(15, 2)
+  notes                String?
+  createdByUserId      String
+  createdAt            DateTime  @default(now())
+  updatedAt            DateTime  @updatedAt
+
+  company          Company             @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  supplier         Supplier            @relation(fields: [supplierId], references: [id])
+  warehouse        Warehouse?          @relation(fields: [warehouseId], references: [id])
+  createdBy        User                @relation(fields: [createdByUserId], references: [id])
+  lines            PurchaseOrderLine[]
+  goodsReceipts    GoodsReceipt[]
+  supplierInvoices SupplierInvoice[]
+
+
+  @@unique([companyId, poNumber])
+  @@index([companyId])
+  @@index([supplierId])
+  @@index([status])
+  @@index([orderDate])
+}
+
+model PurchaseOrderLine {
+  id              String  @id @default(uuid())
+  purchaseOrderId String
+  productId       String
+  description     String?
+  quantity        Decimal @db.Decimal(15, 4)
+  unitPrice       Decimal @db.Decimal(15, 2)
+  discountAmount  Decimal @default(0) @db.Decimal(15, 2)
+  lineTotal       Decimal @db.Decimal(15, 2)
+
+  purchaseOrder     PurchaseOrder      @relation(fields: [purchaseOrderId], references: [id], onDelete: Cascade)
+  product           Product            @relation(fields: [productId], references: [id])
+  goodsReceiptLines GoodsReceiptLine[]
+
+  @@index([purchaseOrderId])
+  @@index([productId])
+}
+
+model GoodsReceipt {
+  id               String   @id @default(uuid())
+  companyId        String
+  grnNumber        String   @unique // JZX-GRN-000001
+  purchaseOrderId  String
+  warehouseId      String?
+  receiptDate      DateTime @default(now())
+  status           String   @default("DRAFT") // DRAFT, COMPLETED, CANCELLED
+  notes            String?
+  receivedByUserId String
+  createdAt        DateTime @default(now())
+
+  company          Company            @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  purchaseOrder    PurchaseOrder      @relation(fields: [purchaseOrderId], references: [id])
+  warehouse        Warehouse?         @relation(fields: [warehouseId], references: [id])
+  receivedByUser   User               @relation(fields: [receivedByUserId], references: [id])
+  lines            GoodsReceiptLine[]
+  supplierInvoices SupplierInvoice[]
+
+  @@unique([companyId, grnNumber])
+  @@index([companyId])
+  @@index([purchaseOrderId])
+  @@index([status])
+}
+
+model GoodsReceiptLine {
+  id                  String  @id @default(uuid())
+  goodsReceiptId      String
+  purchaseOrderLineId String
+  productId           String
+  orderedQuantity     Decimal @db.Decimal(15, 4)
+  receivedQuantity    Decimal @db.Decimal(15, 4)
+  unitCost            Decimal @db.Decimal(15, 2)
+  lineTotal           Decimal @db.Decimal(15, 2)
+
+  goodsReceipt      GoodsReceipt      @relation(fields: [goodsReceiptId], references: [id], onDelete: Cascade)
+  purchaseOrderLine PurchaseOrderLine @relation(fields: [purchaseOrderLineId], references: [id])
+  product           Product           @relation(fields: [productId], references: [id])
+
+  @@index([goodsReceiptId])
+  @@index([purchaseOrderLineId])
+  @@index([productId])
+}
+
+model SupplierInvoice {
+  id                    String    @id @default(uuid())
+  companyId             String
+  supplierInvoiceNumber String // supplier's own reference
+  internalRefNumber     String    @unique // JZX-SINV-000001
+  supplierId            String
+  purchaseOrderId       String?
+  goodsReceiptId        String?
+  invoiceDate           DateTime  @default(now())
+  dueDate               DateTime
+  status                String    @default("DRAFT") // DRAFT, FINALIZED, PARTIALLY_PAID, PAID, CANCELLED
+  currency              String    @default("INR")
+  subtotal              Decimal   @default(0) @db.Decimal(15, 2)
+  discountAmount        Decimal   @default(0) @db.Decimal(15, 2)
+  taxRegime             String?   @default("GST") // GST, VAT, NONE
+  taxTreatment          String?   @default("INTRA_STATE") // INTRA_STATE, INTER_STATE, EXPORT, STANDARD_VAT, ZERO_RATED, EXEMPT
+  pricingMode           String    @default("TAX_EXCLUSIVE") // TAX_EXCLUSIVE, TAX_INCLUSIVE
+  taxableAmount         Decimal   @default(0) @db.Decimal(15, 2)
+  totalTax              Decimal   @default(0) @db.Decimal(15, 2)
+  cgstTotal             Decimal   @default(0) @db.Decimal(15, 2)
+  sgstTotal             Decimal   @default(0) @db.Decimal(15, 2)
+  igstTotal             Decimal   @default(0) @db.Decimal(15, 2)
+  vatTotal              Decimal   @default(0) @db.Decimal(15, 2)
+  supplierGstin         String?
+  supplierTrn           String?
+  companyGstin          String?
+  companyTrn            String?
+  totalAmount           Decimal   @default(0) @db.Decimal(15, 2)
+  paidAmount            Decimal   @default(0) @db.Decimal(15, 2)
+  balanceAmount         Decimal   @default(0) @db.Decimal(15, 2)
+  notes                 String?
+  createdByUserId       String
+  finalizedAt           DateTime?
+  createdAt             DateTime  @default(now())
+  updatedAt             DateTime  @updatedAt
+
+  company       Company               @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  supplier      Supplier              @relation(fields: [supplierId], references: [id])
+  purchaseOrder PurchaseOrder?        @relation(fields: [purchaseOrderId], references: [id])
+  goodsReceipt  GoodsReceipt?         @relation(fields: [goodsReceiptId], references: [id])
+  createdBy     User                  @relation(fields: [createdByUserId], references: [id])
+  lines         SupplierInvoiceLine[]
+  payments      SupplierPayment[]
+
+  @@unique([companyId, internalRefNumber])
+  @@index([companyId])
+  @@index([supplierId])
+  @@index([status])
+  @@index([invoiceDate])
+  @@index([dueDate])
+}
+
+model SupplierInvoiceLine {
+  id                String  @id @default(uuid())
+  supplierInvoiceId String
+  productId         String
+  description       String?
+  quantity          Decimal @db.Decimal(15, 4)
+  unitPrice         Decimal @db.Decimal(15, 2)
+  discountAmount    Decimal @default(0) @db.Decimal(15, 2)
+  hsnSac            String?
+  taxCategory       String?
+  taxRate           Decimal @default(0) @db.Decimal(5, 2)
+  taxableAmount     Decimal @default(0) @db.Decimal(15, 2)
+  cgstRate          Decimal @default(0) @db.Decimal(5, 2)
+  cgstAmount        Decimal @default(0) @db.Decimal(15, 2)
+  sgstRate          Decimal @default(0) @db.Decimal(5, 2)
+  sgstAmount        Decimal @default(0) @db.Decimal(15, 2)
+  igstRate          Decimal @default(0) @db.Decimal(5, 2)
+  igstAmount        Decimal @default(0) @db.Decimal(15, 2)
+  vatRate           Decimal @default(0) @db.Decimal(5, 2)
+  vatAmount         Decimal @default(0) @db.Decimal(15, 2)
+  totalTax          Decimal @default(0) @db.Decimal(15, 2)
+  lineTotal         Decimal @db.Decimal(15, 2)
+
+  supplierInvoice SupplierInvoice @relation(fields: [supplierInvoiceId], references: [id], onDelete: Cascade)
+  product         Product         @relation(fields: [productId], references: [id])
+
+  @@index([supplierInvoiceId])
+  @@index([productId])
+}
+
+model SupplierPayment {
+  id                String   @id @default(uuid())
+  companyId         String
+  paymentNumber     String   @unique // JZX-SPAY-000001
+  supplierId        String
+  supplierInvoiceId String
+  paymentDate       DateTime @default(now())
+  amount            Decimal  @db.Decimal(15, 2)
+  currency          String   @default("INR")
+  paymentMethod     String   @default("BANK_TRANSFER") // CASH, BANK_TRANSFER, CHEQUE, UPI, CARD, OTHER
+  referenceNumber   String?
+  notes             String?
+  createdByUserId   String
+  createdAt         DateTime @default(now())
+
+  company         Company         @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  supplier        Supplier        @relation(fields: [supplierId], references: [id])
+  supplierInvoice SupplierInvoice @relation(fields: [supplierInvoiceId], references: [id])
+  createdBy       User            @relation(fields: [createdByUserId], references: [id])
+
+  @@unique([companyId, paymentNumber])
+  @@index([companyId])
+  @@index([supplierId])
+  @@index([supplierInvoiceId])
+  @@index([paymentDate])
+}
+// Installed only by an approved migration. The policy is immutable in PostgreSQL.
+model ActivationBridgePolicy {
+  id                     Int      @id
+  startsAt               DateTime @db.Timestamptz(3)
+  expiresAt              DateTime @db.Timestamptz(3)
+  primarySaltFingerprint String
+  legacySaltFingerprint  String
+  recordIds              String[]
+  configuredAt           DateTime @default(now())
+
+  @@map("activation_bridge_policy")
+}
+
+model SecurityRateLimit {
+  key       String   @id
+  resetsAt  DateTime @db.Timestamptz(3)
+  attempts  Int
+
+  @@map("security_rate_limits")
+}
