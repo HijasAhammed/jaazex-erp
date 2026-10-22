@@ -1,0 +1,130 @@
+'use strict';
+const { test } = require('node:test');
+const assert = require('node:assert/strict');
+const crypto = require('node:crypto');
+const path = require('node:path');
+const fs = require('node:fs');
+const { spawnSync } = require('node:child_process');
+const launcher = require('../scripts/browser-acceptance.cjs');
+const approval = { JAAZEX_BROWSER_ACCEPTANCE_APPROVED: '4D-3G8-STAGE2' };
+function checkpoint() {
+  const database = 'jaazex_erp_test_1792044373575_abcd1234';
+  return { version: 1, state: 'ready', database, oid: '12345', cluster: launcher.PIN.cluster, host: '127.0.0.1', port: 5432,
+    migrationRole: 'jzx_browser_m_' + database.slice(16), runtimeRole: 'jzx_browser_r_' + database.slice(16), migrations: launcher.MIGRATIONS,
+    fixtures: [0, 1, 2].map(n => ({ companyId: crypto.randomUUID(), userId: crypto.randomUUID(), country: n === 1 ? 'UAE' : 'INDIA', currency: n === 1 ? 'AED' : 'INR' })),
+    baseline: { valuation: [{ companyId: crypto.randomUUID(), currency: 'INR', amount: '100.00' }], invariant: Object.fromEntries(['inventory_stocks', 'stock_movements', 'PurchaseOrder', 'PurchaseOrderLine', 'GoodsReceipt', 'GoodsReceiptLine', 'roles', 'permissions', 'role_permissions', 'user_permission_grants'].map(t => [t, { count: 1, hash: 'a'.repeat(64) }])) } };
+}
+const rejected = fn => assert.throws(fn, launcher.GuardError);
+test('all four commands require explicit Stage 2 approval', () => {
+  for (const command of ['prepare', 'backend', 'frontend', 'verify']) {
+    const args = command === 'prepare' ? [command, '--confirm-new-disposable'] : [command];
+    rejected(() => launcher.authorize(args, {}));
+    assert.equal(launcher.authorize(args, approval), command);
+  }
+});
+for (const args of [[], ['prepare'], ['prepare', '--database', 'jaazex_erp'], ['backend', '--port', '5100'], ['frontend', '&&', 'echo'], ['verify', '--reset'], ['migrate']]) {
+  test('refuses malformed or unrestricted command ' + JSON.stringify(args), () => rejected(() => launcher.authorize(args, approval)));
+}
+for (const env of [{ DATABASE_URL: 'x' }, { DIRECT_URL: 'x' }, { TEST_DATABASE_URL: 'x' }, { NODE_OPTIONS: '--require evil' }, { NODE_ENV: 'production' }, { JAAZEX_ISOLATED_DEV: 'true' }, { PRISMA_QUERY_ENGINE_LIBRARY: 'evil' }]) {
+  test('rejects inherited override ' + Object.keys(env)[0], () => rejected(() => launcher.authorize(['verify'], { ...approval, ...env })));
+}
+test('administrator URL requires explicit local neutral catalog credential', () => {
+  const url = 'postgresql://postgres:synthetic-test-only@127.0.0.1:5432/postgres?schema=public';
+  assert.equal(launcher.adminURL(url).pathname, '/postgres');
+  for (const value of [undefined, '', url.replace('/postgres?', '/jaazex_erp?'), url.replace('/postgres?', '/jaazex_erp_dev_20261012_5862a873?'),
+    url.replace('127.0.0.1', 'localhost'), url.replace('5432', '5433'), url.replace('postgres:synthetic-test-only', 'other:synthetic-test-only'),
+    url.replace('synthetic-test-only', ''), url + '&options=evil', url + '#fragment']) rejected(() => launcher.adminURL(value));
+});
+test('existing database names and missing protected credential paths fail closed', () => {
+  launcher.checkVacant([]); rejected(() => launcher.checkVacant([{ oid: '12345' }]));
+  for (const value of [undefined, '', 'relative.json', 'bad\npath']) rejected(() => launcher.credentialFile(value));
+  assert.equal(launcher.credentialFile(path.resolve('synthetic.credentials')), path.resolve('synthetic.credentials'));
+});
+for (const name of ['jaazex_erp', 'jaazex_erp_dev_20261012_5862a873', 'jaazex_erp_dev_recovery_20261014_000437', 'jaazex_erp_test_old', 'jaazex_erp_test_1792044373575_abcd1234;DROP DATABASE postgres', '', undefined]) {
+  test('rejects unsafe target ' + String(name), () => rejected(() => launcher.validName(name)));
+}
+test('checkpoint requires exact identity, ready state, fixture and baseline metadata', () => {
+  assert.equal(launcher.validateCheckpoint(checkpoint()).state, 'ready');
+  for (const patch of [{ state: 'preparing' }, { oid: '0' }, { oid: '1;drop' }, { host: 'localhost' }, { port: 5433 }, { cluster: 'other' },
+    { runtimeRole: 'postgres' }, { migrationRole: 'postgres' }, { fixtures: [] }, { baseline: {} }, { migrations: {} }]) rejected(() => launcher.validateCheckpoint({ ...checkpoint(), ...patch }));
+});
+test('signed checkpoint refuses edits and wrong keys', () => {
+  const key = crypto.randomBytes(32).toString('hex'), c = checkpoint();
+  const envelope = launcher.signed(c, key);
+  assert.equal(launcher.verifySigned(envelope, key).database, c.database);
+  rejected(() => launcher.verifySigned(envelope, 'another-key'));
+  envelope.checkpoint.oid = '999'; rejected(() => launcher.verifySigned(envelope, key));
+  rejected(() => launcher.verifySigned({ mac: 'oops' }, key));
+});
+test('cluster guard rejects host/port/catalog/version/role/cluster mismatches', () => {
+  const good = { database: 'postgres', role: 'postgres', address: '127.0.0.1', port: 5432, version: 160001, cluster: launcher.PIN.cluster, superuser: true };
+  launcher.checkCluster(good);
+  for (const patch of [{ database: 'jaazex_erp' }, { role: 'other' }, { address: '::1' }, { port: 5433 }, { version: 150000 }, { version: 170000 }, { cluster: 'other' }, { superuser: false }]) rejected(() => launcher.checkCluster({ ...good, ...patch }));
+});
+test('database name/OID/role must all independently match', () => {
+  const c = checkpoint(), i = { database: c.database, oid: c.oid, role: c.runtimeRole };
+  launcher.checkIdentity(i, c, c.runtimeRole);
+  for (const patch of [{ database: 'jaazex_erp' }, { oid: '999' }, { role: 'postgres' }]) rejected(() => launcher.checkIdentity({ ...i, ...patch }, c, c.runtimeRole));
+});
+test('exact thirteen completed matching migrations only', () => {
+  const rows = Object.entries(launcher.MIGRATIONS).map(([migration_name, checksum]) => ({ migration_name, checksum, completed: true, rolled_back: false }));
+  launcher.checkMigrations(rows);
+  for (const changed of [rows.slice(1), [...rows, rows[0]], rows.map((r, i) => i ? r : { ...r, checksum: 'bad' }),
+    rows.map((r, i) => i ? r : { ...r, completed: false }), rows.map((r, i) => i ? r : { ...r, rolled_back: true })]) rejected(() => launcher.checkMigrations(changed));
+});
+test('runtime has independent test credentials, fixed origin/ports and no administrator environment', () => {
+  const secrets = Object.fromEntries(['access', 'refresh', 'salt', 'runtimePassword', 'migrationPassword', 'key'].map(k => [k, crypto.randomBytes(32).toString('hex')]));
+  const env = launcher.runtimeEnvironment(checkpoint(), secrets), u = new URL(env.DATABASE_URL);
+  assert.equal(u.username, checkpoint().runtimeRole); assert.equal(u.password, secrets.runtimePassword);
+  assert.equal(env.TEST_DATABASE_URL, env.DATABASE_URL); assert.equal(env.PORT, '5101'); assert.equal(env.CORS_ORIGIN, 'http://127.0.0.1:3002');
+  assert(!JSON.stringify(env).includes(secrets.migrationPassword)); assert(!('JAAZEX_BROWSER_ADMIN_CREDENTIAL_FILE' in env));
+  assert(!('ACTIVATION_LEGACY_SALT' in env)); rejected(() => launcher.runtimeEnvironment(checkpoint(), {}));
+});
+test('frontend explicitly bypasses development config, env discovery, wrong API and sensitive files', () => {
+  const o = launcher.frontendOptions(); assert.equal(o.configFile, false); assert.equal(o.envFile, false);
+  assert.equal(o.server.port, 3002); assert.equal(o.server.strictPort, true); assert.equal(o.server.host, '127.0.0.1');
+  assert.equal(o.server.proxy['/api'].target, 'http://127.0.0.1:5101');
+  assert.equal(JSON.parse(o.define['import.meta.env.VITE_API_URL']), 'http://127.0.0.1:5101/api/v1');
+  for (const token of ['.env', '.git', '*.pem', '*.key', 'browser-acceptance.local']) assert(o.server.fs.deny.some(p => p.includes(token)));
+});
+test('reconciliation fails on inventory or permission drift while allowing expected financial changes', () => {
+  const before = checkpoint().baseline; launcher.sameInvariants(before, { ...before, financial: { invoices: [1] } });
+  rejected(() => launcher.sameInvariants(before, { ...before, valuation: '0.00' }));
+  rejected(() => launcher.sameInvariants(before, { ...before, invariant: {} }));
+});
+test('errors never include arbitrary database errors or credentials', () => {
+  const secret = crypto.randomBytes(32).toString('hex');
+  assert(!JSON.stringify(launcher.safeFailure(Error('postgresql://postgres:' + secret + '@localhost/postgres'))).includes(secret));
+  assert.equal(launcher.safeFailure(new launcher.GuardError('SAFE_REFUSAL')).code, 'SAFE_REFUSAL');
+});
+test('snapshot reconciles payment amounts, status, ownership, audit and exact midnight without a database', async () => {
+  const { Decimal } = require('@prisma/client').Prisma;
+  const bill = { id: 'bill', companyId: 'tenant', supplierId: 'supplier', currency: 'INR', status: 'PARTIALLY_PAID',
+    totalAmount: new Decimal('118.00'), paidAmount: new Decimal('40.25'), balanceAmount: new Decimal('77.75') };
+  const payment = { id: 'payment', companyId: 'tenant', supplierId: 'supplier', currency: 'INR', supplierInvoiceId: 'bill', amount: new Decimal('40.25'), paymentDate: new Date('2026-10-14T00:00:00.000Z') };
+  const audit = { companyId: 'tenant', event: 'SUPPLIER_PAYMENT_RECORDED', details: { paymentId: 'payment', invoiceId: 'bill' } };
+  const mock = (b = bill, p = payment, a = [audit]) => ({
+    $queryRawUnsafe: async sql => sql.startsWith('SELECT *') ? [{ id: 'synthetic' }] : [{ companyId: 'tenant', currency: 'INR', amount: '100.00' }],
+    supplierInvoice: { findMany: async () => [b] }, supplierPayment: { findMany: async () => [p] }, auditLog: { findMany: async () => a },
+  });
+  const result = await launcher.snapshot(mock()); assert.equal(result.financial.auditCount, 1);
+  for (const args of [[{ ...bill, balanceAmount: new Decimal('0') }, payment], [bill, { ...payment, companyId: 'other' }],
+    [bill, { ...payment, currency: 'AED' }], [bill, { ...payment, supplierId: 'other' }],
+    [bill, { ...payment, paymentDate: new Date('2026-10-14T05:30:00Z') }], [bill, payment, []], [bill, payment, [audit, audit]],
+    [{ ...bill, status: 'PAID' }, payment]]) await assert.rejects(() => launcher.snapshot(mock(...args)), launcher.GuardError);
+});
+test('real-process refusal occurs before credential loading, checkpoint writes or networking', () => {
+  const store = path.resolve(__dirname, '../../node_modules/.cache/browser-acceptance.local');
+  const existed = fs.existsSync(store);
+  for (const args of [['prepare', '--confirm-new-disposable'], ['backend'], ['frontend'], ['verify']]) {
+    const result = spawnSync(process.execPath, [path.resolve(__dirname, '../scripts/browser-acceptance.cjs'), ...args], {
+      env: { SystemRoot: process.env.SystemRoot, PATH: process.env.PATH }, encoding: 'utf8', timeout: 10000, windowsHide: true });
+    assert.equal(result.status, 1); assert.match(result.stderr, /STAGE2_APPROVAL_REQUIRED/);
+    assert.equal(fs.existsSync(store), existed);
+  }
+});
+test('approved real-process command with missing credential refuses before any database or port operation', () => {
+  const result = spawnSync(process.execPath, [path.resolve(__dirname, '../scripts/browser-acceptance.cjs'), 'prepare', '--confirm-new-disposable'], {
+    env: { SystemRoot: process.env.SystemRoot, PATH: process.env.PATH, ...approval }, encoding: 'utf8', timeout: 10000, windowsHide: true });
+  assert.equal(result.status, 1); assert.match(result.stderr, /PROTECTED_CREDENTIAL_FILE_REQUIRED/);
+});
