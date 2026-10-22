@@ -1,0 +1,165 @@
+# Guarded browser acceptance — implementation only
+
+Phase 4D-3G8A implements a separate environment; it does not authorize executing it.
+No database, roles, fixtures, checkpoints or running services were created during
+implementation. Existing development launchers, ports 5100/3001 and credentials
+are unchanged. No package.json aliases were added.
+
+## Commands (only after separate Stage 2 authorization)
+
+Run from `D:\JAAZEX TECHNOLOGIES\Jaazex ERP\Code`. The operator must first provide
+an explicitly approved, protected JSON credential file containing a single `url`
+property. Its URL must authenticate PostgreSQL administrator `postgres` directly
+to `127.0.0.1:5432/postgres?schema=public`. Prepare that file through a separately
+approved secure local procedure; never paste its contents, put its URL/password
+in command arguments, or commit it. The launcher does not read backend/.env or
+any development credential file, and does not discover credentials automatically.
+The file ACL must permit only the current Windows user and SYSTEM.
+
+```powershell
+Set-Location -LiteralPath 'D:\JAAZEX TECHNOLOGIES\Jaazex ERP\Code'
+$env:JAAZEX_BROWSER_ACCEPTANCE_APPROVED = '4D-3G8-STAGE2'
+$env:JAAZEX_BROWSER_ADMIN_CREDENTIAL_FILE = '<absolute path to approved protected credential file>'
+
+# One-time creation, thirteen migrations and synthetic initialization:
+node backend/scripts/browser-acceptance.cjs prepare --confirm-new-disposable
+
+# Separate persistent terminals, with the same two explicit environment settings:
+node backend/scripts/browser-acceptance.cjs backend
+node backend/scripts/browser-acceptance.cjs frontend
+
+# Read-only reconciliation at baseline and after every acceptance stage:
+node backend/scripts/browser-acceptance.cjs verify
+```
+
+Do not run these commands under the current implementation-only authorization.
+The marker is an operator acknowledgement, not a substitute for chat approval.
+Unset inherited DATABASE_URL, TEST_DATABASE_URL, DIRECT_URL, NODE_OPTIONS and
+JAAZEX_ISOLATED_DEV before an authorized run; such overrides are refused.
+Unknown commands, arguments, database selectors and port overrides are refused.
+
+## Identity, storage and refusal rules
+
+Administrator connections use only the neutral catalog, PostgreSQL 16, local IPv4
+port 5432 and cluster `7693253845535830348`. The generated target must match
+`jaazex_erp_test_<13-digit timestamp>_<8 hex characters>` and must not exist.
+Original, populated development, recovery and retained test databases are never
+selected. A new database is created from template0 with a new migration owner
+and a separate nonprivileged runtime login. Role creation is a cluster operation
+on the neutral catalog, affecting only the two newly generated roles.
+
+Private state resides in ignored `node_modules/.cache/browser-acceptance.local/`.
+The directory is restricted to the current Windows user and SYSTEM before secrets
+are written. Existing paths/symlinks and broad ACLs fail closed. Files are created
+exclusively, with restrictive inherited ACLs; POSIX environments require private
+mode bits. Files include a preparation-attempt record, created database identity,
+independent random secrets, protected fixture logins, and an HMAC-signed ready
+checkpoint. The checkpoint pins database name/OID, cluster, role names, all thirteen
+reviewed migration checksums, fixture identities and reconciliation baseline.
+Only a valid ready checkpoint permits service startup or verification.
+
+The attempt directory prevents accidental second preparation or automatic resume.
+If any preparation stage fails, stop. Partial roles/database are retained for
+inspection; do not delete the checkpoint, retry blindly, drop or reset anything.
+Recovery/cleanup requires a separately reviewed operation. The checkpoint MAC
+protects against accidental edits; the authorized user/SYSTEM who can read its
+key remains trusted. It is not protection against compromise of that account.
+
+Migration execution uses a scratch schema outside application .env discovery,
+only the thirteen pinned migrations, and only the freshly identity-verified target.
+Unknown local migrations or modified SQL refuse execution. There is no db push,
+reset, automatic application seeding, or permission-provisioning endpoint.
+
+## Test services
+
+Backend binds only `127.0.0.1:5101`, CORS origin `http://127.0.0.1:3002`.
+NODE_ENV=test requires DATABASE_URL to equal the explicitly selected TEST_DATABASE_URL.
+The application dotenv call is disabled only inside the separate launcher process
+after complete explicit environment installation, so it cannot fill gaps from
+backend/.env. Existing secret validation remains active. JWT access/refresh secrets
+and activation salt are independent random values; legacy activation is absent.
+
+Administrator/migration credentials are excluded from the backend environment.
+The runtime login has no administrative privileges, memberships, schema creation
+or ownership. DML privileges are confined to the new database's application tables;
+user_permission_grants and migration metadata are read-only. These are test roles,
+not a production least-privilege provisioning design. PostgreSQL PUBLIC defaults
+may permit connection attempts to other databases; no privileges or ACLs on other
+databases are changed, and this launcher never targets them.
+
+Frontend binds only `127.0.0.1:3002`, with strict port selection. It explicitly
+disables development Vite config and env-file discovery, supplies React support,
+sets the public API URL to `http://127.0.0.1:5101/api/v1` and overrides /api proxy
+to port 5101. Sensitive files and the entire private checkpoint directory are denied.
+Only public/safe operating-system variables reach Vite. Browser cache is separate.
+No existing server is stopped. A conflicting port fails rather than selecting
+another port. Stop only these test terminals with Ctrl+C after approved testing.
+
+## Synthetic initialization and browser scenarios
+
+Reference seeding runs explicitly only during prepare in the new empty database.
+It creates no default-password owner or activation code. A synthetic platform
+actor authorizes audited fixture grants. Three customer fixtures are created:
+
+| Fixture | Currency/tax | Access | Receiving baseline |
+| --- | --- | --- | --- |
+| India admin | INR, domestic 18% GST | Five tenant-bound supplier finance grants | 1 unit at 100.0000 |
+| UAE admin | AED, 5% VAT | Same five grants, own tenant only | 1 unit at 100.0000 |
+| Restricted India employee | INR, domestic GST | Existing employee role, no added grants | 1 unit at 100.0000 |
+
+Each has a supplier, category, unit, warehouse, stock-tracked GOODS product,
+received PO and completed GRN generated through the receiving service, with a
+coherent stock ledger. Structure-only GST/TRN examples are synthetic, not actual
+registrations. Valuations are reported separately by company and currency; INR
+and AED are never combined as a monetary total. Preparation creates no supplier
+invoice/payment or authentication session.
+
+Use a new browser profile at port 3002. Retrieve fixture credentials locally from
+the protected fixture-logins.json, enter them in the normal login form, and never
+send them in chat or export cookies/local storage/network authentication data.
+No tokens are manually signed or copied from existing sessions. No supported
+browser automation connector is currently available; manual browser execution
+and separate real API/database evidence will be needed.
+
+Create/finalize one bill for each authorized tenant. India: subtotal 100.00,
+CGST 9.00, SGST 9.00, total 118.00. UAE: subtotal 100.00, VAT 5.00, total 105.00.
+Verify draft AP exclusion, finalized AP recognition, partial payment (India 40.25
+leaving 77.75; UAE 40.25 leaving 64.75), overpayment rejection, final settlement,
+same-request replay with identical payload, no duplicate payment/audit, duplicate
+GRN billing rejection, and cross-tenant/restricted-user denial through normal logins.
+Do not edit tokens or tenant identities. Browser retry simulation must preserve the
+same UUID and payload; do not repeatedly submit new payments to imitate replay.
+
+Choose due dates relative to each tenant's current reporting date to inspect AP
+aging before settlement. The existing deterministic automated boundary tests
+remain the authoritative yesterday/today/tomorrow/seven/eight-day and exact
+India/UAE midnight checks; do not freeze authentication clocks in the browser server.
+The three initial GRNs support primary workflows, not an unlimited collection of
+additional billing/aging/rounding experiments. Extra fixtures require explicit
+scope approval; do not reuse already fully billed GRNs as valid new bills.
+
+After every stage, verify creates a separate protected report using a read-only
+transaction. Inventory, stock ledger, PO/GRN, roles, permission definitions/mappings
+and tenant grants must match their original counts/hashes. It reconciles bill
+paid/balance values against recorded payment amounts and tenant/supplier/currency
+ownership, and checks new payment dates are exact UTC midnight. Financial records
+and audit counts are reported rather than compared to the initial zero baseline;
+expected stage-specific amounts, statuses, AP aging, audit events and HTTP results
+must still be compared with the scenario evidence. A successful generic verify
+alone does not establish full accounting/browser acceptance.
+
+## Implementation validation and rollout gate
+
+```powershell
+node --check backend/scripts/browser-acceptance.cjs
+node --check backend/scripts/browser-acceptance-fixtures.cjs
+node --test backend/tests/browser-acceptance-launcher.test.cjs
+```
+
+These dedicated tests use pure guard checks and real-process refusals, with no
+database connection, migration, fixture initialization or service startup.
+Live Windows ACL creation, role/migration privileges, fixture execution and Vite
+startup remain unverified until separately approved Stage 2. Stage 2 must authorize
+new roles/database, migrations, synthetic fixtures/grants and test services.
+Browser financial writes require explicit authorization too. Do not declare the
+supplier-finance phase accepted from static/refusal tests.

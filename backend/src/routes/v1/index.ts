@@ -1,9 +1,55 @@
+import supplierPaymentRoutes from './supplier-payment.routes';
+import tenantUserRoutes from './tenant-user.routes';
+import expenseRoutes from './expense.routes';
 import { Router } from 'express';
 import healthRoutes from './health.routes';
+import authRoutes from './auth.routes';
+import tenantRoutes from './tenant.routes';
+import superAdminRoutes from './super-admin.routes';
+import customerRoutes from './customer.routes';
+import supplierRoutes from './supplier.routes';
+import categoryRoutes from './category.routes';
+import unitRoutes from './unit.routes';
+import productRoutes from './product.routes';
+import warehouseRoutes from './warehouse.routes';
+import inventoryRoutes from './inventory.routes';
+import salesOrderRoutes from './sales-order.routes';
+import salesInvoiceRoutes from './sales-invoice.routes';
+import customerPaymentRoutes from './customer-payment.routes';
+import taxRoutes from './tax.routes';
+import purchaseOrderRoutes from './purchase-order.routes';
+import dashboardRoutes from './dashboard.routes';
+import supplierInvoiceRoutes from './supplier-invoice.routes';
+import reportRoutes from './report.routes';
+import quotationRoutes from './quotation.routes';
+import accountingRoutes from './accounting.routes';
 
 const router = Router();
 
 // Mount V1 Subroutes
 router.use('/health', healthRoutes);
+router.use('/auth', authRoutes);
+router.use('/tenant', tenantRoutes);
+router.use('/users', tenantUserRoutes);
+router.use('/expenses', expenseRoutes);
+router.use('/super-admin', superAdminRoutes);
+router.use('/customers', customerRoutes);
+router.use('/suppliers', supplierRoutes);
+router.use('/product-categories', categoryRoutes);
+router.use('/units', unitRoutes);
+router.use('/products', productRoutes);
+router.use('/warehouses', warehouseRoutes);
+router.use('/inventory', inventoryRoutes);
+router.use('/quotations', quotationRoutes);
+router.use('/sales-orders', salesOrderRoutes);
+router.use('/invoices', salesInvoiceRoutes);
+router.use('/payments', customerPaymentRoutes);
+router.use('/tax', taxRoutes);
+router.use('/purchase-orders', purchaseOrderRoutes);
+router.use('/dashboard', dashboardRoutes);
+router.use('/supplier-payments', supplierPaymentRoutes);
+router.use('/supplier-invoices', supplierInvoiceRoutes);
+router.use('/reports', reportRoutes);
+router.use('/accounting', accountingRoutes);
 
 export default router;

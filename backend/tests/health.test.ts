@@ -32,3 +32,4 @@ describe('Health and API Base Endpoints', () => {
     expect(res.body.error).toHaveProperty('code', 'ROUTE_NOT_FOUND');
   });
 });
+

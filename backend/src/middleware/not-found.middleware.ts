@@ -9,3 +9,4 @@ export function notFoundHandler(req: Request, res: Response): void {
     'ROUTE_NOT_FOUND'
   );
 }
+

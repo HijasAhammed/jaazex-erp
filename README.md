@@ -162,7 +162,7 @@ Sample Response:
 | :--- | :--- |
 | `npm run type-check` | Runs TypeScript compilation verification across backend & frontend |
 | `npm run lint` | Runs type/lint checks on both projects |
-| `npm run test` | Runs the automated Vitest test suite on the backend API |
+| `npm run test:isolated` | Creates a separate local database and runs the backend test suite safely |
 | `npm run build` | Builds both backend (tsc) and frontend (Vite) for production distribution |
 
 ---
@@ -188,3 +188,9 @@ Sample Response:
 ---
 
 &copy; 2026 Jaazex Technologies. All rights reserved.
+
+## Security setup before first upload
+
+See [pre-GitHub security cleanup and approval plan](docs/pre-github-security.md).
+Runtime secrets must be independently generated; template values are not runnable credentials.
+Run `npm run test:isolated` for database-writing tests. Do not push the existing history until the sanitized-history plan is approved.

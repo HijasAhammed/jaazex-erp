@@ -7,3 +7,4 @@ export const HealthService = {
     return response.data.data;
   },
 };
+

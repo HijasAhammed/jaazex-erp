@@ -86,3 +86,40 @@ out/
 *.sw?
 .DS_Store
 Thumbs.db
+
+
+# Local environments (templates are intentionally versioned)
+.env.*
+!.env.example
+# Private credentials, signing keys and certificate containers
+*.pem
+*.key
+*.p12
+*.pfx
+*.jks
+*.keystore
+*.crt
+*.cer
+id_rsa*
+id_ed25519*
+credentials.json
+credentials.*.json
+service-account*.json
+service_account*.json
+.aws/
+# Database backups and generated test output
+*.dump
+*.backup
+*.sql.gz
+test-results/
+playwright-report/
+
+# Local package/cloud authentication
+.npmrc
+.pypirc
+.netrc
+secrets.json
+secrets.*.json
+.activation-bridge*.local.json
+.isolated-dev-manifest.local.json
+*.credentials

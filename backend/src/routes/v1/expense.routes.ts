@@ -1,0 +1,13 @@
+import { Router } from 'express';
+import { requireAuth, requireTenantAccess, requireModule, requirePermission } from '../../middleware/auth.middleware';
+import { Permissions } from '../../constants/permissions';
+import * as controller from '../../controllers/expense.controller';
+const router = Router();
+router.use(requireAuth, requireTenantAccess, requireModule('expenses'));
+router.get('/categories', requirePermission(Permissions.EXPENSES_READ), controller.listExpenseCategories);
+router.post('/categories', requirePermission(Permissions.EXPENSES_CREATE), controller.createExpenseCategory);
+router.get('/', requirePermission(Permissions.EXPENSES_READ), controller.listExpenses);
+router.post('/', requirePermission(Permissions.EXPENSES_CREATE), controller.createExpense);
+router.get('/:id', requirePermission(Permissions.EXPENSES_READ), controller.getExpense);
+router.patch('/:id', requirePermission(Permissions.EXPENSES_UPDATE), controller.updateExpense);
+export default router;

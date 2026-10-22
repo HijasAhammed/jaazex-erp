@@ -3,10 +3,11 @@ import { env } from './config/env';
 import { logger } from './config/logger';
 import { disconnectDatabase } from './config/database';
 
-const server = app.listen(env.PORT, () => {
-  logger.info(`🚀 Jaazex ERP Backend API running at http://localhost:${env.PORT}`);
-  logger.info(`📡 Health Check Endpoint: http://localhost:${env.PORT}${env.API_PREFIX}/health`);
-  logger.info(`🌍 Environment: ${env.NODE_ENV}`);
+const server = app.listen(env.PORT, env.HOST, () => {
+  logger.info(`Jaazex ERP Backend API running at http://${env.HOST}:${env.PORT}`);
+  logger.info(`Health endpoint: http://${env.HOST}:${env.PORT}${env.API_PREFIX}/health`);
+  logger.info(`Environment: ${env.NODE_ENV}`);
+
 });
 
 // Graceful shutdown handling

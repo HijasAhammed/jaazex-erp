@@ -1,0 +1,14 @@
+import { Router } from 'express';
+import { requireAuth, requireTenantAccess, requireModule, requirePermission } from '../../middleware/auth.middleware';
+import { Permissions } from '../../constants/permissions';
+import { createSupplierInvoice, getSupplierInvoice, listSupplierInvoices, finalizeSupplierInvoice, previewSupplierInvoice, supplierReceivingOptions, previewExistingSupplierInvoice } from '../../controllers/supplier-invoice.controller';
+const router = Router();
+router.use(requireAuth, requireTenantAccess, requireModule('purchases'));
+router.get('/receiving-options', requirePermission(Permissions.SUPPLIER_INVOICES_READ,Permissions.SUPPLIER_INVOICES_CREATE), supplierReceivingOptions);
+router.post('/preview', requirePermission(Permissions.SUPPLIER_INVOICES_READ,Permissions.SUPPLIER_INVOICES_CREATE), previewSupplierInvoice);
+router.post('/', requirePermission(Permissions.SUPPLIER_INVOICES_READ, Permissions.SUPPLIER_INVOICES_CREATE), createSupplierInvoice);
+router.get('/', requirePermission(Permissions.SUPPLIER_INVOICES_READ), listSupplierInvoices);
+router.get('/:id/finalization-preview', requirePermission(Permissions.SUPPLIER_INVOICES_READ,Permissions.SUPPLIER_INVOICES_FINALIZE), previewExistingSupplierInvoice);
+router.post('/:id/finalize', requirePermission(Permissions.SUPPLIER_INVOICES_READ, Permissions.SUPPLIER_INVOICES_FINALIZE), finalizeSupplierInvoice);
+router.get('/:id', requirePermission(Permissions.SUPPLIER_INVOICES_READ), getSupplierInvoice);
+export default router;

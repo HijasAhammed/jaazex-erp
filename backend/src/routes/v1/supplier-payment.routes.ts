@@ -1,0 +1,13 @@
+import {Router} from 'express';
+import {requireAuth,requireTenantAccess,requireModule,requirePermission} from '../../middleware/auth.middleware';
+import {Permissions} from '../../constants/permissions';
+import {ResponseFormatter} from '../../utils/api-response';
+import {SupplierPaymentService} from '../../services/supplier-payment.service';
+import {createSupplierPaymentSchema,listSupplierPaymentsSchema} from '../../validators/supplier-payment.validator';
+import {supplierInvoiceId} from '../../validators/supplier-invoice.validator';
+const router=Router();router.use(requireAuth,requireTenantAccess,requireModule('purchases'));
+router.post('/',requirePermission(Permissions.SUPPLIER_PAYMENTS_READ,Permissions.SUPPLIER_PAYMENTS_CREATE,Permissions.SUPPLIER_INVOICES_READ),async(req,res,next)=>{try{const result=await SupplierPaymentService.create(req.company!.id,req.user!.id,createSupplierPaymentSchema.parse(req.body));ResponseFormatter.success(res,result,'Supplier payment recorded',result.replayed?200:201);}catch(e){next(e);}});
+router.get('/',requirePermission(Permissions.SUPPLIER_PAYMENTS_READ),async(req,res,next)=>{try{const result=await SupplierPaymentService.list(req.company!.id,listSupplierPaymentsSchema.parse(req.query));ResponseFormatter.success(res,result.data,undefined,200,result.meta);}catch(e){next(e);}});
+router.get('/request/:requestId',requirePermission(Permissions.SUPPLIER_PAYMENTS_READ),async(req,res,next)=>{try{ResponseFormatter.success(res,await SupplierPaymentService.byRequest(req.company!.id,supplierInvoiceId.parse(req.params.requestId)));}catch(e){next(e);}});
+router.get('/:id',requirePermission(Permissions.SUPPLIER_PAYMENTS_READ),async(req,res,next)=>{try{ResponseFormatter.success(res,await SupplierPaymentService.get(req.company!.id,supplierInvoiceId.parse(req.params.id)));}catch(e){next(e);}});
+export default router;

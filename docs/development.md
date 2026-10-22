@@ -21,7 +21,7 @@ DATABASE_URL="postgresql://<user>:<password>@<host>:<port>/<database>?schema=pub
 1. **Local PostgreSQL:** Run standard PostgreSQL service on port 5432.
 2. **Docker Container:**
    ```bash
-   docker run --name jaazex-postgres -e POSTGRES_PASSWORD=postgres -e POSTGRES_DB=jaazex_erp -p 5432:5432 -d postgres:16-alpine
+   docker run --name jaazex-postgres -e POSTGRES_PASSWORD=<choose_a_unique_local_password> -e POSTGRES_DB=jaazex_erp -p 5432:5432 -d postgres:16-alpine
    ```
 3. **Cloud PostgreSQL:** Compatible with managed cloud instances including Supabase, Neon.tech, AWS RDS, or Azure Database for PostgreSQL.
 
@@ -80,7 +80,7 @@ npm run dev
 ### Running Automated Tests
 ```bash
 cd backend
-npm run test
+npm run test:isolated
 ```
 Vitest executes integration tests testing endpoint contracts, error handling, and health probes.
 
@@ -101,7 +101,9 @@ npm run build
 
 ## 5. Security & Multi-Tenancy Principles for Developers
 
-1. **Never trust `company_id` from client payloads:** Always use the authenticated session context (`req.tenant.companyId`).
+1. **Never trust `companyId` from client payloads:** Always use the authenticated session context (`req.company.id`).
 2. **Always validate incoming payloads with Zod:** Every API controller must parse bodies, queries, and params before passing to services.
 3. **Centralized Error Handling:** Never catch and swallow errors silently. Throw `AppError` subclasses with meaningful HTTP status codes and machine-readable error codes.
-4. **Auditability:** Every mutation to tenant records will be tracked in the append-only `audit_logs` table (implemented in Phase 3 & 4).
+4. **Auditability:** Every authentication and security mutation is recorded in `audit_logs` table with credential redaction.
+5. **Phase 2 Architecture Documentation:** See [docs/phase-2-authentication-security.md](./phase-2-authentication-security.md) for full details on authentication, token rotation, activation codes, and multi-tenant isolation.
+

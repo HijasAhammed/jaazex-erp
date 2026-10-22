@@ -36,3 +36,4 @@ export class ResponseFormatter {
     return res.status(statusCode).json(payload);
   }
 }
+

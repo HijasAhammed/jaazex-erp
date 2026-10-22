@@ -18,7 +18,17 @@
     "type-check:backend": "npm run type-check -w backend",
     "type-check:frontend": "npm run type-check -w frontend",
     "lint": "npm run lint -w backend && npm run lint -w frontend",
-    "test": "npm run test -w backend"
+    "test": "npm run test -w backend",
+    "test:isolated": "npm run test:isolated -w backend && npm run test -w frontend",
+    "dev:isolated:backend": "node backend/scripts/isolated-dev.cjs backend",
+    "dev:isolated:frontend": "node backend/scripts/isolated-dev.cjs frontend",
+    "dev:isolated:check": "node backend/scripts/isolated-dev.cjs check",
+    "dev:isolated:owner": "node backend/scripts/isolated-dev.cjs owner",
+    "dev:isolated:migrate": "node backend/scripts/isolated-dev.cjs migrate",
+    "dev:isolated:seed": "node backend/scripts/isolated-dev.cjs seed",
+    "dev:isolated:grant-permissions": "node backend/scripts/provision-user-grants.cjs",
+    "dev:recovery:migrate:13": "node backend/scripts/recovery-migrate-13.cjs",
+    "test:recovery-migration-guards": "node --test backend/tests/recovery-migration-launcher.test.cjs"
   },
   "devDependencies": {
     "concurrently": "^9.2.4"

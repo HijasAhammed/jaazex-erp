@@ -1,5 +1,14 @@
 import { PrismaClient } from '@prisma/client';
 import { logger } from './logger';
+import { env } from './env';
+import { assertIsolatedTestDatabase } from './test-database';
+
+if (env.NODE_ENV === 'test') {
+  assertIsolatedTestDatabase(process.env.TEST_DATABASE_URL);
+  if (env.DATABASE_URL !== process.env.TEST_DATABASE_URL) {
+    throw new Error('Tests may only connect to TEST_DATABASE_URL.');
+  }
+}
 
 export const prisma = new PrismaClient({
   log: process.env.NODE_ENV === 'development' ? ['warn', 'error'] : ['error'],
