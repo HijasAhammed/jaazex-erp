@@ -7,8 +7,12 @@ import { secureSecret, securitySchema } from './security';
 if (process.env.JAAZEX_ISOLATED_DEV === 'true') {
   const { validateDevelopmentConfig } = require('../../scripts/isolated-dev-config.cjs');
   validateDevelopmentConfig(process.env, process.env.JAAZEX_DEV_MODE);
-} else {
+} else if (process.env.NODE_ENV !== 'production' && process.env.RENDER !== 'true') {
   dotenv.config({ path: path.resolve(__dirname, '../../.env') });
+}
+
+if (process.env.RENDER === 'true' && process.env.NODE_ENV !== 'production') {
+  throw new Error('Hosted runtime requires NODE_ENV=production.');
 }
 
 const envSchema = z.object({
@@ -18,6 +22,7 @@ const envSchema = z.object({
   API_PREFIX: z.string().default('/api/v1'),
   APP_NAME: z.string().default('Jaazex ERP API'),
   CORS_ORIGIN: z.string().default('http://localhost:3000'),
+  TRUST_PROXY_POLICY: z.enum(['disabled', 'verified-single-hop']).default('disabled'),
   DATABASE_URL: z.string().url().refine((value) => !/[<>]/.test(value), 'Configure a real database URL locally.'),
   JWT_ACCESS_SECRET: secureSecret,
   JWT_ACCESS_EXPIRY: z.string().default('15m'),

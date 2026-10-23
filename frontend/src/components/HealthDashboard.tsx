@@ -8,7 +8,6 @@ import {
   CheckCircle2,
   AlertTriangle,
   XCircle,
-  Clock,
   Code2,
   ShieldCheck,
   ChevronDown,
@@ -52,13 +51,6 @@ export const HealthDashboard: React.FC<HealthDashboardProps> = ({ onStatusChange
       onStatusChange('error');
     }
   }, [isLoading, isError, onStatusChange]);
-
-  const formatUptime = (seconds: number) => {
-    const mins = Math.floor(seconds / 60);
-    const secs = seconds % 60;
-    if (mins === 0) return `${secs}s`;
-    return `${mins}m ${secs}s`;
-  };
 
   return (
     <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-10 space-y-8">
@@ -118,10 +110,15 @@ export const HealthDashboard: React.FC<HealthDashboardProps> = ({ onStatusChange
                 <XCircle className="w-4 h-4" />
                 <span>Offline</span>
               </span>
-            ) : (
+            ) : health?.status === 'healthy' ? (
               <span className="inline-flex items-center text-emerald-600 font-semibold space-x-1">
                 <CheckCircle2 className="w-4 h-4" />
                 <span>Operational (v{health?.version})</span>
+              </span>
+            ) : (
+              <span className="inline-flex items-center text-amber-600 font-semibold space-x-1">
+                <AlertTriangle className="w-4 h-4" />
+                <span>Degraded</span>
               </span>
             )}
           </div>
@@ -150,7 +147,7 @@ export const HealthDashboard: React.FC<HealthDashboardProps> = ({ onStatusChange
             ) : health?.database.status === 'connected' ? (
               <span className="inline-flex items-center text-emerald-600 font-semibold space-x-1">
                 <CheckCircle2 className="w-4 h-4" />
-                <span>Connected ({health.database.latencyMs}ms)</span>
+                <span>Connected</span>
               </span>
             ) : (
               <span className="inline-flex items-center text-amber-600 font-semibold space-x-1" title={health?.database.message}>
@@ -161,15 +158,15 @@ export const HealthDashboard: React.FC<HealthDashboardProps> = ({ onStatusChange
           </div>
         </div>
 
-        {/* Server Runtime & Memory Card */}
+        {/* Public API readiness only; host diagnostics are not exposed. */}
         <div className="bg-white rounded-xl border border-slate-200 p-6 shadow-sm flex flex-col justify-between">
           <div className="flex items-start justify-between">
             <div className="space-y-1">
               <span className="text-xs font-semibold uppercase tracking-wider text-slate-500">
-                Runtime Node.js
+                API Readiness
               </span>
               <h3 className="text-xl font-bold text-slate-900 font-mono">
-                {isLoading ? '...' : health?.system.nodeVersion || 'Node.js'}
+                {isLoading ? 'Checking...' : isError ? 'Unavailable' : health?.status || 'Unavailable'}
               </h3>
             </div>
             <div className="p-2.5 rounded-lg bg-emerald-50 text-emerald-600">
@@ -178,10 +175,9 @@ export const HealthDashboard: React.FC<HealthDashboardProps> = ({ onStatusChange
           </div>
 
           <div className="mt-6 pt-4 border-t border-slate-100 flex items-center justify-between text-sm">
-            <span className="text-slate-500">Uptime:</span>
+            <span className="text-slate-500">Observation:</span>
             <span className="font-mono text-slate-700 font-medium flex items-center space-x-1">
-              <Clock className="w-3.5 h-3.5 text-slate-400" />
-              <span>{health ? formatUptime(health.uptimeSeconds) : '--'}</span>
+              <span>{isError ? 'Unavailable' : health?.timestamp || '--'}</span>
             </span>
           </div>
         </div>

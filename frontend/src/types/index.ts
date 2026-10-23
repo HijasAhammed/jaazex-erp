@@ -3,20 +3,9 @@ export interface HealthStatusResponse {
   version: string;
   status: 'healthy' | 'degraded';
   timestamp: string;
-  uptimeSeconds: number;
   database: {
     status: 'connected' | 'disconnected';
-    latencyMs?: number;
     message: string;
-  };
-  system: {
-    nodeVersion: string;
-    platform: string;
-    memory: {
-      heapUsedMB: number;
-      heapTotalMB: number;
-      rssMB: number;
-    };
   };
 }
 

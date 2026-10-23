@@ -34,12 +34,11 @@ export async function checkDatabaseConnection(): Promise<DatabaseStatus> {
       message: 'PostgreSQL database is connected and responsive',
       latencyMs,
     };
-  } catch (error: unknown) {
-    const errorMessage = error instanceof Error ? error.message : 'Unknown database error';
-    logger.warn('Database health check ping failed', { error: errorMessage });
+  } catch {
+    logger.warn('Database health check ping failed', { code: 'DATABASE_HEALTH_CHECK_FAILED' });
     return {
       connected: false,
-      message: `Database unreachable: ${errorMessage}`,
+      message: 'Database unavailable',
       latencyMs: Date.now() - startTime,
     };
   }

@@ -9,6 +9,8 @@ import apiRoutes from './routes';
 
 export function createApp(): Application {
   const app = express();
+  // Opt in only after verifying the final proxy and absence of shorter ingress paths.
+  app.set('trust proxy', env.TRUST_PROXY_POLICY === 'verified-single-hop' ? 1 : false);
 
   // Security HTTP headers
   app.use(helmet());
