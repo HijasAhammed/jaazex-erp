@@ -15,6 +15,7 @@ import {
   RefreshCw,
 } from 'lucide-react';
 import { useToast } from '../../context/ToastContext';
+import { auditIpLabel, subscriptionPlanCode } from '../../utils/admin-display';
 
 export const SuperAdminDashboard: React.FC = () => {
   const [stats, setStats] = useState<PlatformStats | null>(null);
@@ -262,7 +263,7 @@ export const SuperAdminDashboard: React.FC = () => {
                       {comp.status}
                     </span>
                     <span className="text-[10px] text-indigo-300 font-semibold bg-indigo-500/10 px-2 py-0.5 rounded border border-indigo-500/20">
-                      {comp.subscription?.plan?.code || 'ENTERPRISE'}
+                      {subscriptionPlanCode(comp.subscription?.plan?.code)}
                     </span>
                   </div>
                 </div>
@@ -325,7 +326,7 @@ export const SuperAdminDashboard: React.FC = () => {
                     {log.user?.email || 'System'}
                   </td>
                   <td className="py-2.5 text-slate-400 font-mono text-[11px]">
-                    {log.ipAddress || '127.0.0.1'}
+                    {auditIpLabel(log.ipAddress)}
                   </td>
                 </tr>
               ))}

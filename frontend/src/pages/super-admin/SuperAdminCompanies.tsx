@@ -14,6 +14,7 @@ import {
   Layers,
 } from 'lucide-react';
 import { useToast } from '../../context/ToastContext';
+import { companyPlanLabel } from '../../utils/admin-display';
 
 export const SuperAdminCompanies: React.FC = () => {
   const [companies, setCompanies] = useState<CompanyListItem[]>([]);
@@ -213,7 +214,7 @@ export const SuperAdminCompanies: React.FC = () => {
                       <td className="py-3 px-4">
                         <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-indigo-500/10 text-indigo-300 border border-indigo-500/20">
                           <Layers className="w-3 h-3 text-indigo-400" />
-                          {company.plan?.name || 'Enterprise Plan'}
+                          {companyPlanLabel(company.plan?.name)}
                         </span>
                       </td>
 

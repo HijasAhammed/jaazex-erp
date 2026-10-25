@@ -11,6 +11,7 @@ import {
   ChevronUp,
 } from 'lucide-react';
 import { useToast } from '../../context/ToastContext';
+import { auditIpLabel } from '../../utils/admin-display';
 
 export const SuperAdminAuditLogs: React.FC = () => {
   const [logs, setLogs] = useState<SuperAdminAuditLog[]>([]);
@@ -159,7 +160,7 @@ export const SuperAdminAuditLogs: React.FC = () => {
                         </td>
 
                         <td className="py-3 px-4 text-slate-400 text-[11px]">
-                          {log.ipAddress || '127.0.0.1'}
+                          {auditIpLabel(log.ipAddress)}
                         </td>
 
                         <td className="py-3 px-4 text-right">

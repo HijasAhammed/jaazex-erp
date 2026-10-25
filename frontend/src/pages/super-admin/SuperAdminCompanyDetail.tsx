@@ -19,6 +19,7 @@ import {
   Save,
 } from 'lucide-react';
 import { useToast } from '../../context/ToastContext';
+import { auditIpLabel } from '../../utils/admin-display';
 
 export const SuperAdminCompanyDetail: React.FC = () => {
   const { id } = useParams<{ id: string }>();
@@ -542,7 +543,7 @@ export const SuperAdminCompanyDetail: React.FC = () => {
                     </div>
                   </div>
                   <div className="text-[11px] text-slate-300 font-mono text-right max-w-[200px] truncate">
-                    {log.ipAddress || '127.0.0.1'}
+                    {auditIpLabel(log.ipAddress)}
                   </div>
                 </div>
               ))
