@@ -1,11 +1,17 @@
 import { RequestHandler } from 'express';
 import { SecurityRateLimitService } from '../services/security-rate-limit.service';
-import rateLimit from 'express-rate-limit';
+import rateLimit, { ipKeyGenerator } from 'express-rate-limit';
 import { ResponseFormatter } from '../utils/api-response';
 
 const isTest = process.env.NODE_ENV === 'test';
 
+// The Render client-IP middleware sets req.ip from Cloudflare's edge-owned header.
+// Do not use X-Forwarded-For or a raw IPv6 address as a limiter key.
+const clientIpKey = (req: import('express').Request): string =>
+  ipKeyGenerator(req.ip || req.socket.remoteAddress || 'unknown', 56);
+
 export const loginLimiter = rateLimit({
+  keyGenerator: clientIpKey,
   windowMs: 15 * 60 * 1000, // 15 minutes
   max: isTest ? 1000 : 20, // 20 attempts per 15 minutes
   standardHeaders: true,
@@ -21,6 +27,7 @@ export const loginLimiter = rateLimit({
 });
 
 export const registerLimiter = rateLimit({
+  keyGenerator: clientIpKey,
   windowMs: 60 * 60 * 1000, // 1 hour
   max: isTest ? 1000 : 15, // 15 company registrations per hour
   standardHeaders: true,
@@ -52,6 +59,7 @@ export const activationLimiter: RequestHandler = async (req, res, next) => {
 };
 
 export const refreshLimiter = rateLimit({
+  keyGenerator: clientIpKey,
   windowMs: 15 * 60 * 1000, // 15 minutes
   max: isTest ? 1000 : 60, // 60 token refresh requests per 15 minutes
   standardHeaders: true,

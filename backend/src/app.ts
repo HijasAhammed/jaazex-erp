@@ -6,6 +6,7 @@ import { requestLogger } from './middleware/request-logger.middleware';
 import { notFoundHandler } from './middleware/not-found.middleware';
 import { errorHandler } from './middleware/error.middleware';
 import apiRoutes from './routes';
+import { renderClientIp } from './middleware/render-client-ip.middleware';
 
 export function createApp(): Application {
   const app = express();
@@ -28,6 +29,9 @@ export function createApp(): Application {
   // Body parsers
   app.use(express.json({ limit: '10mb' }));
   app.use(express.urlencoded({ extended: true, limit: '10mb' }));
+
+  // Render's Cloudflare edge overwrites CF-Connecting-IP. Never trust arbitrary X-Forwarded-For.
+  app.use(renderClientIp);
 
   // Request logger
   app.use(requestLogger);
