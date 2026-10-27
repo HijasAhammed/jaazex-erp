@@ -831,6 +831,31 @@ export const Products: React.FC = () => {
                 </div>
 
                 <div>
+                  <label className="block text-xs font-semibold text-slate-300 mb-1">Tax category (based on company country)</label>
+                  <select
+                    required
+                    value={productForm.taxCategory}
+                    onChange={(e) => {
+                      const tax = taxOptions.find((option) => option.code === e.target.value);
+                      if (tax) setProductForm({ ...productForm, taxCategory: tax.code, defaultTaxRate: String(tax.rate) });
+                    }}
+                    className="w-full bg-slate-950 border border-slate-800 rounded-lg px-3 py-2 text-xs text-white focus:outline-none focus:ring-2 focus:ring-blue-500"
+                  >
+                    {!taxOptions.some((option) => option.code === productForm.taxCategory) && (
+                      <option value={productForm.taxCategory} disabled>Old or incompatible tax category — please select a valid rate</option>
+                    )}
+                    {taxOptions.map((option) => (
+                      <option key={option.code} value={option.code}>{option.label}</option>
+                    ))}
+                  </select>
+                  <p className="mt-1 text-[11px] text-slate-400">
+                    Tax rate: {productForm.defaultTaxRate}%. Confirm the product classification with your accountant.
+                    {editingProduct && !taxOptions.some((option) => option.code === productForm.taxCategory) &&
+                      ' This existing product has an incompatible regional tax configuration and must be corrected.'}
+                  </p>
+                </div>
+
+                <div>
                   <label className="block text-xs font-semibold text-slate-300 mb-1">Product Type</label>
                   <select
                     value={productForm.productType}
