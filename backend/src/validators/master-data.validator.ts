@@ -83,6 +83,8 @@ export const createProductSchema = z.object({
   productType: z.enum(['GOODS', 'SERVICE']).optional().default('GOODS'),
   barcode: z.string().trim().optional().nullable(),
   brand: z.string().trim().optional().nullable(),
+  taxCategory: z.string().trim().max(64).optional(),
+  defaultTaxRate: z.number().finite().min(0).max(100).optional(),
   purchasePrice: z.number().min(0, 'Purchase price cannot be negative').optional().default(0),
   sellingPrice: z.number().min(0, 'Selling price cannot be negative').optional().default(0),
   currency: z.string().trim().optional(),

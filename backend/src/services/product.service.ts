@@ -4,6 +4,7 @@ import { AppError } from '../utils/app-error';
 import { TenantSequenceService } from './tenant-sequence.service';
 import { AuditService } from './audit.service';
 import { AuditEvents } from '../constants/audit-events';
+import { resolveProductTax } from '../utils/product-tax-policy';
 
 export class ProductService {
   /**
@@ -52,6 +53,10 @@ export class ProductService {
       }
     }
 
+    const company = await prisma.company.findUnique({ where: { id: companyId }, select: { country: true } });
+    if (!company) throw AppError.notFound('Company not found', 'COMPANY_NOT_FOUND');
+    const tax = resolveProductTax(company.country, data.taxCategory, data.defaultTaxRate);
+
     const purchasePrice = new Prisma.Decimal(data.purchasePrice !== undefined ? data.purchasePrice : 0);
     const sellingPrice = new Prisma.Decimal(data.sellingPrice !== undefined ? data.sellingPrice : 0);
 
@@ -64,6 +69,8 @@ export class ProductService {
         categoryId: category.id,
         unitId: unit.id,
         productType: data.productType || 'GOODS',
+        taxCategory: tax.category,
+        defaultTaxRate: new Prisma.Decimal(tax.rate),
         barcode: data.barcode || null,
         brand: data.brand || null,
         purchasePrice,
@@ -217,6 +224,10 @@ export class ProductService {
       }
     }
 
+    const company = await prisma.company.findUnique({ where: { id: companyId }, select: { country: true } });
+    if (!company) throw AppError.notFound('Company not found', 'COMPANY_NOT_FOUND');
+    const tax = resolveProductTax(company.country, data.taxCategory ?? existing.taxCategory, data.defaultTaxRate ?? existing.defaultTaxRate);
+
     const updated = await prisma.product.update({
       where: { id },
       data: {
@@ -226,6 +237,8 @@ export class ProductService {
         ...(data.categoryId ? { categoryId: data.categoryId } : {}),
         ...(data.unitId ? { unitId: data.unitId } : {}),
         ...(data.productType ? { productType: data.productType } : {}),
+        taxCategory: tax.category,
+        defaultTaxRate: new Prisma.Decimal(tax.rate),
         ...(data.barcode !== undefined ? { barcode: data.barcode || null } : {}),
         ...(data.brand !== undefined ? { brand: data.brand || null } : {}),
         ...(data.purchasePrice !== undefined ? { purchasePrice: new Prisma.Decimal(data.purchasePrice) } : {}),

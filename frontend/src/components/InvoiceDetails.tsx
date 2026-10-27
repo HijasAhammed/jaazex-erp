@@ -55,6 +55,7 @@ export const InvoiceDetails: React.FC<{
   }, [invoiceId, companyId, attempt]);
 
   const timezone = country === 'UAE' ? 'Asia/Dubai' : 'Asia/Kolkata';
+  const taxFields = country === 'UAE' ? (['vat'] as const) : (['cgst', 'sgst', 'igst'] as const);
   const onKeyDown = (event: React.KeyboardEvent) => {
     if (event.key === 'Escape') { event.stopPropagation(); onClose(); }
     if (event.key === 'Tab') {
@@ -94,6 +95,7 @@ export const InvoiceDetails: React.FC<{
           {invoice.status === 'DRAFT' && canUpdateWarehouse && <DraftInvoiceWarehouse
             invoiceId={invoiceId} companyId={companyId} warehouseId={invoice.warehouseId}
             onSaved={() => { setWarehouseSaved(true); setAttempt(value => value + 1); }} />}
+          {invoice.taxRegime && invoice.taxRegime !== (country === 'UAE' ? 'VAT' : 'GST') && <p role="alert" className="text-amber-300">Invoice tax regime differs from company region. Review the tax configuration before finalizing.</p>}
           <div className="overflow-x-auto">
             {invoice.lines.length === 0 ? <p>No line items available.</p> : <table className="w-full text-left text-xs whitespace-nowrap">
               <caption className="text-left text-sm text-white font-semibold mb-3">Invoice line items</caption>
@@ -106,7 +108,7 @@ export const InvoiceDetails: React.FC<{
                 <td className="p-3">{line.taxRate == null ? 'Unavailable' : `${line.taxRate}%`}</td>
                 <td className="p-3">{money(line.taxableAmount, invoice.currency)}</td>
                 <td className="p-3"><p>{money(line.totalTax, invoice.currency)}</p>
-                  {(['cgst', 'sgst', 'igst', 'vat'] as const).map(tax => line[`${tax}Amount`] == null ? null : <p key={tax} className="text-slate-400">{tax.toUpperCase()} {line[`${tax}Rate`] == null ? '' : `${line[`${tax}Rate`]}%`}: {money(line[`${tax}Amount`], invoice.currency)}</p>)}
+                  {taxFields.map(tax => line[`${tax}Amount`] == null || Number(line[`${tax}Amount`]) === 0 ? null : <p key={tax} className="text-slate-400">{tax.toUpperCase()} {line[`${tax}Rate`] == null ? '' : `${line[`${tax}Rate`]}%`}: {money(line[`${tax}Amount`], invoice.currency)}</p>)}
                 </td>
                 <td className="p-3 font-semibold text-white">{money(line.lineTotal, invoice.currency)}</td>
               </tr>)}</tbody>

@@ -4,6 +4,7 @@ import { AppError } from '../utils/app-error';
 import { AuditService } from './audit.service';
 import { AuditEvents } from '../constants/audit-events';
 import { Decimal } from '@prisma/client/runtime/library';
+import { resolveProductTax } from '../utils/product-tax-policy';
 
 export class TaxService {
   /**
@@ -260,14 +261,16 @@ export class TaxService {
 
     const taxLines: TaxLineInput[] = input.lines.map((line) => {
       const prod = productMap.get(line.productId);
+      if (!prod) throw AppError.badRequest('Invoice product is unavailable.', 'PRODUCT_NOT_FOUND');
+      const tax = resolveProductTax(company.country, prod.taxCategory, prod.defaultTaxRate);
       return {
         productId: line.productId,
         hsnSac: prod?.hsnSac || null,
         quantity: line.quantity,
         unitPrice: line.unitPrice,
         discountAmount: line.discountAmount || 0,
-        taxCategory: prod?.taxCategory || taxConfig.defaultTaxCategory || 'GST_STANDARD',
-        taxRate: prod?.defaultTaxRate ? Number(prod.defaultTaxRate) : undefined,
+        taxCategory: tax.category,
+        taxRate: tax.rate,
       };
     });
 

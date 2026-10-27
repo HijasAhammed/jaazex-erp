@@ -89,6 +89,8 @@ export interface Product {
   productType: 'GOODS' | 'SERVICE';
   barcode?: string | null;
   brand?: string | null;
+  taxCategory?: string | null;
+  defaultTaxRate?: number | string;
   purchasePrice: number | string;
   sellingPrice: number | string;
   currency: string;

@@ -26,6 +26,19 @@ export const Products: React.FC = () => {
   const { company } = useAuth();
   const { showToast } = useToast();
   const defaultCurrency = company?.currency || 'INR';
+  const taxOptions = company?.country === 'UAE'
+    ? [
+        { code: 'VAT_STANDARD', rate: 5, label: 'UAE VAT — Standard (5%)' },
+        { code: 'VAT_ZERO_RATED', rate: 0, label: 'UAE VAT — Zero-rated (0%)' },
+        { code: 'VAT_EXEMPT', rate: 0, label: 'UAE VAT — Exempt (0%)' },
+      ]
+    : [
+        { code: 'GST_STANDARD', rate: 18, label: 'India GST — Standard (18%)' },
+        { code: 'GST_REDUCED_5', rate: 5, label: 'India GST — 5%' },
+        { code: 'GST_HIGH_40', rate: 40, label: 'India GST — Special (40%)' },
+        { code: 'GST_ZERO_RATED', rate: 0, label: 'India GST — Zero-rated (0%)' },
+        { code: 'GST_EXEMPT', rate: 0, label: 'India GST — Exempt (0%)' },
+      ];
 
   const [activeTab, setActiveTab] = useState<'products' | 'categories' | 'units'>('products');
 
@@ -57,6 +70,8 @@ export const Products: React.FC = () => {
     sellingPrice: '0',
     reorderLevel: '0',
     isStockTracked: true,
+    taxCategory: 'GST_STANDARD',
+    defaultTaxRate: '18',
   });
 
   // Category Modal State
@@ -117,6 +132,8 @@ export const Products: React.FC = () => {
       sellingPrice: '0',
       reorderLevel: '0',
       isStockTracked: true,
+      taxCategory: taxOptions[0].code,
+      defaultTaxRate: String(taxOptions[0].rate),
     });
     setIsProductModalOpen(true);
   };
@@ -136,6 +153,8 @@ export const Products: React.FC = () => {
       sellingPrice: String(p.sellingPrice ?? 0),
       reorderLevel: String(p.reorderLevel ?? 0),
       isStockTracked: p.isStockTracked ?? true,
+      taxCategory: p.taxCategory || '',
+      defaultTaxRate: String(p.defaultTaxRate ?? ''),
     });
     setIsProductModalOpen(true);
   };
@@ -170,6 +189,8 @@ export const Products: React.FC = () => {
         sellingPrice: Number(productForm.sellingPrice) || 0,
         reorderLevel: Number(productForm.reorderLevel) || 0,
         isStockTracked: productForm.isStockTracked,
+        taxCategory: productForm.taxCategory,
+        defaultTaxRate: Number(productForm.defaultTaxRate),
         currency: defaultCurrency,
       };
 
