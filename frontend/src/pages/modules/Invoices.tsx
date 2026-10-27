@@ -8,6 +8,8 @@ import { SalesService } from '../../services/sales.service';
 import { MasterDataService } from '../../services/master-data.service';
 import { InventoryService } from '../../services/inventory.service';
 import { InvoiceDetails } from '../../components/InvoiceDetails';
+import { INDIAN_STATES } from '../../utils/indian-states';
+import type { Customer } from '../../types/master-data';
 import {
   SalesInvoice,
   CreateSalesInvoicePayload,
@@ -44,12 +46,20 @@ export const Invoices: React.FC = () => {
   const [statusFilter, setStatusFilter] = useState<string>('all');
 
   // Dropdowns data
-  const [customers, setCustomers] = useState<any[]>([]);
+  const [customers, setCustomers] = useState<Customer[]>([]);
   const [products, setProducts] = useState<any[]>([]);
   const [warehouses, setWarehouses] = useState<any[]>([]);
 
   // Modals state
   const [isCreateModalOpen, setIsCreateModalOpen] = useState(false);
+  const [quickAddOpen, setQuickAddOpen] = useState(false);
+  const [quickAddSaving, setQuickAddSaving] = useState(false);
+  const [quickAddError, setQuickAddError] = useState('');
+  const [quickCustomer, setQuickCustomer] = useState({
+    name: '', country: company?.country === 'UAE' ? 'UAE' : 'INDIA',
+    state: '', phone: '', email: '', city: '', billingAddress: '', taxRegistrationNumber: '',
+  });
+  const canCreateCustomer = !!user?.permissions?.includes('customers.create');
   const [paymentModalInvoice, setPaymentModalInvoice] = useState<SalesInvoice | null>(null);
   const [pdfModalInvoice, setPdfModalInvoice] = useState<any | null>(null);
   const [viewingCustomerHistory, setViewingCustomerHistory] = useState<CustomerTransactionHistory | null>(null);
@@ -104,6 +114,38 @@ export const Invoices: React.FC = () => {
     fetchInvoices();
     fetchMasterData();
   }, [searchTerm, statusFilter]);
+
+  const handleQuickCreateCustomer = async () => {
+    const name = quickCustomer.name.trim();
+    if (!name) { setQuickAddError('Customer name is required.'); return; }
+    if (quickCustomer.country === 'INDIA' && !quickCustomer.state.trim()) {
+      setQuickAddError('Select the Indian customer state for correct CGST/SGST or IGST treatment.');
+      return;
+    }
+    setQuickAddSaving(true);
+    setQuickAddError('');
+    try {
+      const created = await MasterDataService.createCustomer({
+        name, customerType: 'BUSINESS', country: quickCustomer.country,
+        currency, state: quickCustomer.country === 'INDIA' ? quickCustomer.state : undefined,
+        phone: quickCustomer.phone.trim() || undefined,
+        email: quickCustomer.email.trim() || undefined,
+        city: quickCustomer.city.trim() || undefined,
+        billingAddress: quickCustomer.billingAddress.trim() || undefined,
+        taxRegistrationNumber: quickCustomer.taxRegistrationNumber.trim() || undefined,
+      });
+      setCustomers(prev => [...prev.filter(customer => customer.id !== created.id), created]);
+      setSelectedCustomerId(created.id);
+      setQuickAddOpen(false);
+      setQuickCustomer({ name: '', country: company?.country === 'UAE' ? 'UAE' : 'INDIA', state: '',
+        phone: '', email: '', city: '', billingAddress: '', taxRegistrationNumber: '' });
+      showToast(`Customer "${created.name}" created and selected. Continue your invoice.`, 'success');
+    } catch (err: any) {
+      setQuickAddError(err?.response?.data?.error?.message || 'Could not save customer. Check the details and retry.');
+    } finally {
+      setQuickAddSaving(false);
+    }
+  };
 
   const handleAddLine = () => {
     setFormLines([
@@ -480,7 +522,10 @@ export const Invoices: React.FC = () => {
             <form onSubmit={handleCreateInvoice} className="p-6 overflow-y-auto space-y-4 flex-1">
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
                 <div>
-                  <label className="block text-xs font-medium text-slate-300 mb-1">Customer Account *</label>
+                  <div className="flex items-center justify-between gap-2 mb-1">
+                    <label className="block text-xs font-medium text-slate-300">Customer Account *</label>
+                    {canCreateCustomer && <button type="button" onClick={() => { setQuickAddOpen(open => !open); setQuickAddError(''); }} className="text-xs text-blue-400 hover:text-blue-300 font-semibold">{quickAddOpen ? 'Close' : '+ Add Customer'}</button>}
+                  </div>
                   <select
                     value={selectedCustomerId}
                     onChange={(e) => setSelectedCustomerId(e.target.value)}
@@ -524,6 +569,63 @@ export const Invoices: React.FC = () => {
                   />
                 </div>
               </div>
+
+              {quickAddOpen && canCreateCustomer && (
+                <section aria-label="Add customer without leaving invoice" className="border border-blue-500/30 bg-slate-950 rounded-lg p-4 space-y-3">
+                  <h4 className="text-sm font-semibold text-white">New customer</h4>
+                  <p className="text-xs text-slate-400">Save this customer here; your invoice items and notes will stay unchanged.</p>
+                  {quickAddError && <p role="alert" className="text-xs text-rose-300">{quickAddError}</p>}
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <label className="text-xs text-slate-300">Customer name *
+                      <input type="text" value={quickCustomer.name} onChange={e => setQuickCustomer({...quickCustomer,name:e.target.value})}
+                        className="mt-1 w-full p-2 bg-slate-900 border border-slate-700 rounded text-white" placeholder="Customer or business name" />
+                    </label>
+                    <label className="text-xs text-slate-300">Customer country *
+                      <select value={quickCustomer.country} onChange={e => setQuickCustomer({...quickCustomer,country:e.target.value,state:''})}
+                        className="mt-1 w-full p-2 bg-slate-900 border border-slate-700 rounded text-white">
+                        <option value="INDIA">India</option><option value="UAE">UAE</option>
+                      </select>
+                    </label>
+                    {quickCustomer.country === 'INDIA' && (
+                      <label className="text-xs text-slate-300">State / Place of supply *
+                        <select required value={quickCustomer.state} onChange={e => setQuickCustomer({...quickCustomer,state:e.target.value})}
+                          className="mt-1 w-full p-2 bg-slate-900 border border-slate-700 rounded text-white">
+                          <option value="">Select state</option>
+                          {INDIAN_STATES.map(state => <option value={state} key={state}>{state}</option>)}
+                        </select>
+                      </label>
+                    )}
+                    <label className="text-xs text-slate-300">Phone
+                      <input type="tel" value={quickCustomer.phone} onChange={e => setQuickCustomer({...quickCustomer,phone:e.target.value})}
+                        className="mt-1 w-full p-2 bg-slate-900 border border-slate-700 rounded text-white" />
+                    </label>
+                    <label className="text-xs text-slate-300">Email
+                      <input type="email" value={quickCustomer.email} onChange={e => setQuickCustomer({...quickCustomer,email:e.target.value})}
+                        className="mt-1 w-full p-2 bg-slate-900 border border-slate-700 rounded text-white" />
+                    </label>
+                    <label className="text-xs text-slate-300">City
+                      <input value={quickCustomer.city} onChange={e => setQuickCustomer({...quickCustomer,city:e.target.value})}
+                        className="mt-1 w-full p-2 bg-slate-900 border border-slate-700 rounded text-white" />
+                    </label>
+                    <label className="text-xs text-slate-300">GSTIN / TRN (optional)
+                      <input value={quickCustomer.taxRegistrationNumber} onChange={e => setQuickCustomer({...quickCustomer,taxRegistrationNumber:e.target.value})}
+                        className="mt-1 w-full p-2 bg-slate-900 border border-slate-700 rounded text-white" />
+                    </label>
+                  </div>
+                  <label className="block text-xs text-slate-300">Billing address
+                    <textarea rows={2} value={quickCustomer.billingAddress} onChange={e => setQuickCustomer({...quickCustomer,billingAddress:e.target.value})}
+                      className="mt-1 w-full p-2 bg-slate-900 border border-slate-700 rounded text-white" />
+                  </label>
+                  <div className="flex items-center justify-end gap-3">
+                    <button type="button" disabled={quickAddSaving} onClick={() => { setQuickAddOpen(false); setQuickAddError(''); }}
+                      className="text-xs text-slate-300">Cancel</button>
+                    <button type="button" disabled={quickAddSaving} onClick={handleQuickCreateCustomer}
+                      className="rounded bg-blue-600 text-white px-3 py-2 text-xs font-semibold disabled:opacity-50">
+                      {quickAddSaving ? 'Saving customer...' : 'Save & Select Customer'}
+                    </button>
+                  </div>
+                </section>
+              )}
 
               {/* Line Items */}
               <div>

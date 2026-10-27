@@ -24,7 +24,7 @@ export class TaxService {
         data: {
           companyId,
           taxRegime: isIndia ? 'GST' : 'VAT',
-          state: isIndia ? 'Kerala' : null,
+          state: isIndia ? company.state || null : null,
           gstin: isIndia ? company.gstin || null : null,
           trn: !isIndia ? company.trn || null : null,
           taxRegistrationType: 'REGULAR',
@@ -249,7 +249,7 @@ export class TaxService {
 
     const context: TaxContextInput = {
       sellerCountry: company.country,
-      sellerState: taxConfig.state || company.state || 'Kerala',
+      sellerState: company.state || taxConfig.state || null,
       sellerGstin: taxConfig.gstin || company.gstin || null,
       sellerTrn: taxConfig.trn || company.trn || null,
       customerCountry: customer.country || 'INDIA',

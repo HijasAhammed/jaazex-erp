@@ -1,4 +1,5 @@
 import { Decimal } from '@prisma/client/runtime/library';
+import { indianGstStateCode } from '../utils/indian-gst-state';
 
 export type TaxRegime = 'GST' | 'VAT' | 'NONE';
 
@@ -104,12 +105,13 @@ export class TaxEngine {
   } {
     const sellerCountry = (context.sellerCountry || 'INDIA').trim().toUpperCase();
     const customerCountry = (context.customerCountry || 'INDIA').trim().toUpperCase();
-    const sellerState = (context.sellerState || '').trim().toUpperCase();
-    const customerState = (context.customerState || '').trim().toUpperCase();
-
     if (sellerCountry === 'INDIA') {
       if (customerCountry === 'INDIA') {
-        if (sellerState && customerState && sellerState === customerState) {
+        const sellerCode = indianGstStateCode(context.sellerState, 'seller');
+        const placeOfSupplyCode = indianGstStateCode(context.customerState, 'customer/place-of-supply');
+        // Standard domestic supply: same state => CGST + SGST; different => IGST.
+        // Do not infer inter-state GST from missing state data.
+        if (sellerCode === placeOfSupplyCode) {
           return { regime: 'GST', treatment: 'INTRA_STATE' };
         }
         return { regime: 'GST', treatment: 'INTER_STATE' };
