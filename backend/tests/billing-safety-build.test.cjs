@@ -63,3 +63,43 @@ test('PDF never discards overflowing invoice lines and creates continuation page
   assert.ok(pdf.includes('TOTAL AMOUNT:'));
   assert.ok(pdf.endsWith('%%EOF\r\n'));
 });
+
+const { indianGstStateCode } = require('../dist/utils/indian-gst-state');
+const { TaxEngine } = require('../dist/services/tax.engine');
+
+function gstLine() {
+  return [{ quantity: 1, unitPrice: 100, taxRate: 18, taxCategory: 'GST_STANDARD' }];
+}
+test('Kerala to Kerala supplies calculate CGST 9 + SGST 9; IGST 0', () => {
+  const data = TaxEngine.calculate({
+    sellerCountry:'INDIA',customerCountry:'INDIA',sellerState:'Kerala',customerState:'KL'
+  }, gstLine());
+  assert.equal(data.cgstTotal.toString(), '9');
+  assert.equal(data.sgstTotal.toString(), '9');
+  assert.equal(data.igstTotal.toString(), '0');
+  assert.equal(data.totalTax.toString(), '18');
+});
+test('Kerala to Karnataka and Tamil Nadu calculate IGST 18, not CGST/SGST', () => {
+  for (const destination of ['Karnataka', 'Tamil Nadu', '29', 'TN']) {
+    const data = TaxEngine.calculate({
+      sellerCountry:'INDIA',customerCountry:'INDIA',sellerState:'32',customerState:destination
+    }, gstLine());
+    assert.equal(data.cgstTotal.toString(), '0');
+    assert.equal(data.sgstTotal.toString(), '0');
+    assert.equal(data.igstTotal.toString(), '18');
+  }
+});
+test('missing or misspelled Indian state fails closed rather than incorrectly using IGST', () => {
+  for (const state of [null,'','NotARealState']) {
+    assert.throws(
+      () => TaxEngine.calculate({sellerCountry:'INDIA',customerCountry:'INDIA',sellerState:'Kerala',customerState:state},gstLine()),
+      error => error.code === (state==='NotARealState' ? 'GST_STATE_INVALID' : 'GST_STATE_REQUIRED')
+    );
+  }
+  assert.throws(() => indianGstStateCode('', 'seller'), error => error.code === 'GST_STATE_REQUIRED');
+});
+test('GST code and canonical label normalization distinguish same state from another', () => {
+  assert.equal(indianGstStateCode('Kerala','seller'),indianGstStateCode('32','customer'));
+  assert.equal(indianGstStateCode('Karnataka','customer'),'29');
+  assert.notEqual(indianGstStateCode('Tamil Nadu','customer'),'32');
+});
