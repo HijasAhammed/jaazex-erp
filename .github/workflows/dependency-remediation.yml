@@ -25,7 +25,11 @@ jobs:
       - name: Resolve manifest patches and build lockfile
         run: |
           set -euo pipefail
-          npm install --package-lock-only --ignore-scripts --workspaces --include-workspace-root --no-fund
+          # Install already traverses the root workspaces. The explicit
+          # --workspaces flag can trigger npm Arborist edgesOut errors during
+          # semver-major test-runner migration.
+          trap 'code=$?; echo "npm resolver diagnostics:"; find "$HOME/.npm/_logs" -name "*-debug-0.log" -type f | sort | tail -1 | xargs -r tail -n 90; exit "$code"' ERR
+          npm install --package-lock-only --ignore-scripts --no-fund
           # npm audit fix returns 1 while vulnerabilities remain even if it applied safe patches.
           # Never force semver-major upgrades without compatibility review.
           set +e
