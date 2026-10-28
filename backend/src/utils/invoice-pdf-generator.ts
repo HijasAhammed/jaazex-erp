@@ -56,6 +56,9 @@ export interface InvoicePdfInvoice {
   dueDate: string | Date;
   status: string;
   taxRegime?: string | null;
+  /** Immutable issuer registration identifiers saved when the invoice was calculated. */
+  sellerGstin?: string | null;
+  sellerTrn?: string | null;
   currency: string;
   subtotal: number | string;
   discountAmount?: number | string;
@@ -194,7 +197,11 @@ export class InvoicePdfGenerator {
       company.address,
       [company.city, company.state, company.postalCode].filter(Boolean).join(', '),
       company.country,
-      company.gstin && invoice.taxRegime !== 'NONE' ? `GSTIN: ${company.gstin}` : company.trn ? `TRN: ${company.trn}` : null,
+      // Never fill a historical invoice with a GSTIN/TRN added to company settings later.
+      invoice.taxRegime === 'GST' && invoice.sellerGstin
+        ? `GSTIN: ${invoice.sellerGstin}`
+        : invoice.taxRegime === 'VAT' && invoice.sellerTrn
+          ? `TRN: ${invoice.sellerTrn}` : null,
       company.email ? `Email: ${company.email}` : null,
       company.phone ? `Phone: ${company.phone}` : null,
     ].filter(Boolean) as string[];
@@ -331,7 +338,10 @@ export class InvoicePdfGenerator {
       curY -= 12;
     }
 
-    if (!invoice.cgstTotal && !invoice.vatTotal && Number(invoice.totalTax || 0) > 0) {
+    // No second tax-total line when IGST (or any other component) is already shown.
+    const hasComponentTax = ['cgstTotal', 'sgstTotal', 'igstTotal', 'vatTotal']
+      .some(key => Number(invoice[key as keyof InvoicePdfInvoice] || 0) > 0);
+    if (!hasComponentTax && Number(invoice.totalTax || 0) > 0) {
       drawText('Total Tax:', totalsLabelX, curY, 'F1', 9, 0.3, 0.3, 0.3);
       drawRightText(InvoicePdfGenerator.formatAmount(invoice.totalTax, currency), totalsValueX, curY, 'F1', 9, 0.2, 0.2, 0.2, 5.2);
       curY -= 13;

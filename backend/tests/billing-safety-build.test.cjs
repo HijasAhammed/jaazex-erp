@@ -94,6 +94,47 @@ test('PDF generates valid single-page invoice with all totals', () => {
   assert.ok(pdf.includes('JZX-CUS-DEMO'));
   assert.ok(pdf.endsWith('%%EOF\r\n'));
 });
+test('PDF displays invoice-snapshot GSTIN and ignores updated company GSTIN', () => {
+  const invoice = sample(1, 'INDIA');
+  invoice.company.gstin = '32CURRENT0001Z1';
+  invoice.invoice.taxRegime = 'GST';
+  invoice.invoice.sellerGstin = '32SNAPSHOT001Z7';
+  const pdf = InvoicePdfGenerator.generate(invoice).toString('latin1');
+  assert.ok(pdf.includes('GSTIN: 32SNAPSHOT001Z7'));
+  assert.ok(!pdf.includes('CURRENT0001'), 'must not use a later GSTIN from company profile');
+});
+test('PDF never adds current GSTIN to historical unregistered commercial invoice', () => {
+  const invoice = sample(1, 'INDIA');
+  invoice.company.gstin = '32CURRENT0001Z1';
+  invoice.invoice.taxRegime = 'NONE';
+  invoice.invoice.sellerGstin = null;
+  const pdf = InvoicePdfGenerator.generate(invoice).toString('latin1');
+  assert.ok(pdf.includes('COMMERCIAL INVOICE'));
+  assert.ok(!pdf.includes('32CURRENT0001Z1'));
+  assert.ok(!pdf.includes('GSTIN:'));
+});
+test('PDF uses invoice-snapshot UAE TRN rather than later company TRN', () => {
+  const invoice = sample(1, 'UAE');
+  invoice.company.trn = '100000000000009';
+  invoice.invoice.taxRegime = 'VAT';
+  invoice.invoice.sellerTrn = '100000000000001';
+  const pdf = InvoicePdfGenerator.generate(invoice).toString('latin1');
+  assert.ok(pdf.includes('TRN: 100000000000001'));
+  assert.ok(!pdf.includes('100000000000009'));
+});
+test('PDF prints IGST once, without an additional generic Total Tax line', () => {
+  const invoice = sample(1, 'INDIA');
+  invoice.invoice.taxRegime = 'GST';
+  invoice.invoice.cgstTotal = 0;
+  invoice.invoice.sgstTotal = 0;
+  invoice.invoice.igstTotal = 18;
+  invoice.invoice.vatTotal = 0;
+  invoice.invoice.totalTax = 18;
+  const pdf = InvoicePdfGenerator.generate(invoice).toString('latin1');
+  assert.ok(pdf.includes('(IGST Total:)'));
+  assert.equal(pdf.includes('(Total Tax:)'), false);
+});
+
 test('PDF never discards overflowing invoice lines and creates continuation pages', () => {
   const s=InvoicePdfGenerator.generate(sample(72));
   const pdf=s.toString('latin1');

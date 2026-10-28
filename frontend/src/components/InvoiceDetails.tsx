@@ -95,7 +95,11 @@ export const InvoiceDetails: React.FC<{
           {invoice.status === 'DRAFT' && canUpdateWarehouse && <DraftInvoiceWarehouse
             invoiceId={invoiceId} companyId={companyId} warehouseId={invoice.warehouseId}
             onSaved={() => { setWarehouseSaved(true); setAttempt(value => value + 1); }} />}
-          {invoice.taxRegime && invoice.taxRegime !== (country === 'UAE' ? 'VAT' : 'GST') && <p role="alert" className="text-amber-300">Invoice tax regime differs from company region. Review the tax configuration before finalizing.</p>}
+          {invoice.taxRegime === 'NONE' && country === 'INDIA' && (
+            <p className="text-amber-300">Commercial invoice without GST, based on the registration status saved when this invoice was created. Changing company tax settings will not recalculate an existing invoice.</p>
+          )}
+          {invoice.taxRegime && invoice.taxRegime !== 'NONE' && invoice.taxRegime !== (country === 'UAE' ? 'VAT' : 'GST') &&
+            <p role="alert" className="text-amber-300">Invoice tax regime differs from company region. Review the tax configuration before finalizing.</p>}
           <div className="overflow-x-auto">
             {invoice.lines.length === 0 ? <p>No line items available.</p> : <table className="w-full text-left text-xs whitespace-nowrap">
               <caption className="text-left text-sm text-white font-semibold mb-3">Invoice line items</caption>
