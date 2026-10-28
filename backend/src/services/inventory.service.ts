@@ -195,7 +195,7 @@ export class InventoryService {
         userId,
         event: AuditEvents.OPENING_STOCK_CREATED,
         details: { productId: input.productId, warehouseId: input.warehouseId, quantity: input.quantity },
-      });
+      }, tx);
 
       return { stock, movement };
     });
@@ -266,7 +266,7 @@ export class InventoryService {
         userId,
         event: AuditEvents.STOCK_ISSUE_CREATED,
         details: { productId: input.productId, warehouseId: input.warehouseId, quantity: input.quantity },
-      });
+      }, tx);
 
       return { stock, movement };
     });
@@ -354,7 +354,7 @@ export class InventoryService {
         userId,
         event: AuditEvents.STOCK_ADJUSTMENT_CREATED,
         details: { productId: input.productId, warehouseId: input.warehouseId, adjustmentType: input.adjustmentType, quantity: input.quantity },
-      });
+      }, tx);
 
       return { stock, movement };
     });
@@ -488,7 +488,7 @@ export class InventoryService {
         userId,
         event: AuditEvents.STOCK_TRANSFER_CREATED,
         details: { transferCode, productId: input.productId, sourceWarehouseId: input.sourceWarehouseId, destinationWarehouseId: input.destinationWarehouseId, quantity: input.quantity },
-      });
+      }, tx);
 
       return { transfer, movementOut, movementIn };
     });

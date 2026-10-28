@@ -199,7 +199,7 @@ export class SalesInvoiceService {
         userId,
         event: AuditEvents.SALES_INVOICE_CREATED,
         details: { invoiceNumber, customerId: input.customerId, totalAmount: taxRes.totalAmount.toString() },
-      });
+      }, tx);
 
       // Convert Decimal fields in invoice lines to plain numbers for API response
       const invoiceDto = {
@@ -574,7 +574,7 @@ export class SalesInvoiceService {
           totalAmount: invoice.totalAmount.toString(),
           stockDeducted: true,
         },
-      });
+      }, tx);
 
       return {
         ...finalInvoice,

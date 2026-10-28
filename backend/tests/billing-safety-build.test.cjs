@@ -1,6 +1,8 @@
 'use strict';
 
 const { test } = require('node:test');
+const fs = require('node:fs');
+const path = require('node:path');
 const { indianFinancialYear, gstReviewAdvice } = require('../dist/utils/gst-review');
 const assert = require('node:assert/strict');
 const { resolveProductTax } = require('../dist/utils/product-tax-policy');
@@ -10,6 +12,20 @@ const { parseGrantArguments } = require('../scripts/provision-user-grants.cjs');
 const { requiresInvoiceTaxRecalculation } = require('../dist/utils/draft-invoice-update-policy');
 
 const { debitUnallocatedStock } = require('../dist/utils/invoice-stock-policy');
+
+test('financial audit logging is transaction-bound and fails closed', () => {
+  const audit = fs.readFileSync(path.resolve(__dirname, '../src/services/audit.service.ts'), 'utf8');
+  const invoices = fs.readFileSync(path.resolve(__dirname, '../src/services/sales-invoice.service.ts'), 'utf8');
+  const inventory = fs.readFileSync(path.resolve(__dirname, '../src/services/inventory.service.ts'), 'utf8');
+  assert.match(audit, /if \(tx\) throw err;/, 'transactional audit failure must abort');
+  assert.match(invoices, /event: AuditEvents\.SALES_INVOICE_FINALIZED,[\s\S]*?stockDeducted: true,[\s\S]*?\}, tx\);/);
+  assert.match(invoices, /event: AuditEvents\.SALES_INVOICE_CREATED,[\s\S]*?\}, tx\);/);
+  for (const event of ['OPENING_STOCK_CREATED', 'STOCK_ISSUE_CREATED', 'STOCK_ADJUSTMENT_CREATED', 'STOCK_TRANSFER_CREATED']) {
+    const start = inventory.indexOf('event: AuditEvents.' + event + ',');
+    assert.ok(start > 0, event + ' missing');
+    assert.match(inventory.slice(start, start + 360), /\}, tx\);/, event + ' must use the stock transaction');
+  }
+});
 
 test('stock debit uses exact decimal math and never rounds fractional balance', () => {
   const result = debitUnallocatedStock('0.3000', '0.1000', 'Test product');

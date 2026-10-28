@@ -53,11 +53,16 @@ export class AuditService {
         },
       });
     } catch (err) {
-      // Non-blocking error handling for audit log writes to avoid failing primary user requests
+      // Transaction-bound business events must be atomic with their audit record.
+      // Without this, the transaction may commit without an audit trail, or a
+      // rolled-back transaction may leave an unrelated audit event behind.
       logger.error('Failed to write audit log entry', {
         event: params.event,
         error: err instanceof Error ? err.message : 'Unknown error',
       });
+      // A failed write inside Prisma's transaction must abort the whole operation.
+      // Standalone best-effort security logging preserves the old behavior.
+      if (tx) throw err;
     }
   }
 }
