@@ -54,6 +54,13 @@ function validateCheckpoint(c) {
     && c.baseline.invariant[t].count >= 0 && /^[a-f0-9]{64}$/.test(c.baseline.invariant[t].hash))
     && Array.isArray(c.baseline.valuation) && c.baseline.valuation.every(v => /^[a-f0-9-]{36}$/.test(v.companyId)
       && ['INR', 'AED'].includes(v.currency) && /^\d+\.\d{2}$/.test(v.amount)), 'INVALID_CHECKPOINT_BASELINE');
+  const ledger = c.baseline.ledger;
+  guard(ledger && Number.isSafeInteger(ledger.journalCount) && ledger.journalCount >= 0
+    && Number.isSafeInteger(ledger.postedCount) && ledger.postedCount >= 0
+    && ledger.postedCount <= ledger.journalCount && Array.isArray(ledger.postedTotals)
+    && ledger.postedTotals.every(v => /^[a-f0-9-]{36}$/.test(v.companyId)
+      && ['INR', 'AED'].includes(v.currency) && /^(0|[1-9][0-9]*)\.\d{2}$/.test(v.amount)),
+  'INVALID_CHECKPOINT_LEDGER');
   guard(c.fixtures.every(f => /^[a-f0-9-]{36}$/.test(f.companyId) && /^[a-f0-9-]{36}$/.test(f.userId)
     && ((f.country === 'INDIA' && f.currency === 'INR') || (f.country === 'UAE' && f.currency === 'AED'))), 'INVALID_CHECKPOINT_FIXTURES');
   return c;
@@ -163,6 +170,7 @@ async function migrationState(db) {
   const rows = await db.$queryRawUnsafe('SELECT migration_name,checksum,finished_at IS NOT NULL completed,rolled_back_at IS NOT NULL rolled_back FROM "_prisma_migrations" ORDER BY migration_name');
   checkMigrations(rows);
 }
+const { validateLedgerSnapshot } = require('./browser-ledger-contract.cjs');
 const INVARIANTS = ['inventory_stocks', 'stock_movements', 'PurchaseOrder', 'PurchaseOrderLine', 'GoodsReceipt', 'GoodsReceiptLine', 'roles', 'permissions', 'role_permissions', 'user_permission_grants'];
 async function snapshot(tx) {
   const invariant = {};
@@ -188,8 +196,20 @@ async function snapshot(tx) {
   }
   guard(payments.every(p => p.paymentDate.toISOString().endsWith('T00:00:00.000Z')), 'PAYMENT_BUSINESS_DATE_MISMATCH');
   const valuation = await tx.$queryRawUnsafe('SELECT s."companyId",c.currency,sum(s.quantity*s."averageCost")::numeric(20,2)::text amount FROM inventory_stocks s JOIN companies c ON c.id=s."companyId" GROUP BY s."companyId",c.currency ORDER BY s."companyId"');
+  // The enclosing caller opens a read-only transaction. The validator
+  // compares complete per-tenant ledger entries, accounts and existing audits.
+  // Do not silently omit these models on an outdated database schema.
+  const ledger = validateLedgerSnapshot({
+    companies: await tx.company.findMany({ select: { id: true, currency: true } }),
+    accounts: await tx.account.findMany({ select: { id: true, companyId: true, isGroup: true } }),
+    journals: await tx.journalEntry.findMany({
+      orderBy: { id: 'asc' },
+      include: { lines: { select: { accountId: true, debit: true, credit: true } } },
+    }),
+    audits,
+  });
   return { invariant, financial: { invoices, payments, auditCount: audits.length,
-    auditEvents: audits.reduce((out, a) => { out[a.event] = (out[a.event] || 0) + 1; return out; }, {}) }, valuation };
+    auditEvents: audits.reduce((out, a) => { out[a.event] = (out[a.event] || 0) + 1; return out; }, {}) }, valuation, ledger };
 }
 function sameInvariants(before, after) {
   guard(JSON.stringify(before.invariant) === JSON.stringify(after.invariant) && JSON.stringify(before.valuation) === JSON.stringify(after.valuation), 'INVENTORY_OR_PERMISSION_DRIFT');

@@ -61,10 +61,12 @@ reports. This source change is **not deployed**.
 registered India GST, UAE VAT and a restricted registered India user.
 They do not cover an India **unregistered** company, real sales billing
 and Reports navigation, a browser refresh cycle, or an approved GL
-posting flow. The current signed checkpoint's immutable baseline covers
-stock, PO/GRN, roles and grants but not Expenses, Quotes, Accounts,
-Journals, Periods or Mapping tables. Extend isolated expected-data
-and accounting reconciliation contracts before any new launcher pin.
+posting flow. The signed checkpoint still treats stock, PO/GRN, roles
+and grants as immutable; the new ledger summary separately checks
+posted journals. Expense/quotation state, GL periods and account
+mappings are not yet covered by a reviewed protected baseline.
+Extend those fixtures and financial policy tests before any new
+launcher pin.
 Avoid falsely treating a successful generic `verify` as proof of
 GL balances or cross-tenant financial isolation.
 
@@ -88,10 +90,23 @@ India GST, UAE VAT, restricted India and unregistered India GST). These are
 planning data **only**, not database fixtures. No tax result is assumed for
 the unregistered scenario until tax-engine and UI acceptance verifies it.
 
-`backend/tests/browser-ledger-contract.test.cjs` runs synthetic in-memory
-success/failure cases in the isolated GitHub workflow. **This validator is
-not yet integrated into the guarded launcher snapshot or checkpoint**, and
-none of its scenario descriptors creates a company or changes grants.
+The validator is now **wired to the guarded launcher read-only snapshot**:
+the snapshot loads companies, accounts, journal entries with lines and audit
+records in its existing protected transaction, and records the reconciled
+`ledger` summary in the signed baseline checkpoint and verification reports.
+An absent ledger baseline fails checkpoint validation; an absent journal model
+or incomplete/incorrect posted ledger rejects snapshot creation. Posted totals
+are checked per company/currency and may grow after permitted browser actions,
+so they are **not** compared to the initial zero-postings baseline as an
+immutable inventory invariant.
+
+`backend/tests/browser-ledger-contract.test.cjs` tests pure contract
+scenarios, and `backend/tests/browser-acceptance-launcher.test.cjs`
+exercises its read-only snapshot integration with mocked Prisma model
+responses. **No guarded database was initialized or accessed by these
+tests.** Scenario descriptors remain planning-only; no company or grant
+was created. This source integration alone does not prove the 18-migration
+runtime, tax correctness, finance policies, or real browser acceptance.
 Before any 18-migration repin or approved Stage 2 execution, review and
 wire the contract into the protected read-only snapshot; add the actual
 disposable fourth fixture and verify account periods/mappings, expense

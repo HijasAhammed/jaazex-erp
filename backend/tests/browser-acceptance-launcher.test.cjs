@@ -12,7 +12,7 @@ function checkpoint() {
   return { version: 1, state: 'ready', database, oid: '12345', cluster: launcher.PIN.cluster, host: '127.0.0.1', port: 5432,
     migrationRole: 'jzx_browser_m_' + database.slice(16), runtimeRole: 'jzx_browser_r_' + database.slice(16), migrations: launcher.MIGRATIONS,
     fixtures: [0, 1, 2].map(n => ({ companyId: crypto.randomUUID(), userId: crypto.randomUUID(), country: n === 1 ? 'UAE' : 'INDIA', currency: n === 1 ? 'AED' : 'INR' })),
-    baseline: { valuation: [{ companyId: crypto.randomUUID(), currency: 'INR', amount: '100.00' }], invariant: Object.fromEntries(['inventory_stocks', 'stock_movements', 'PurchaseOrder', 'PurchaseOrderLine', 'GoodsReceipt', 'GoodsReceiptLine', 'roles', 'permissions', 'role_permissions', 'user_permission_grants'].map(t => [t, { count: 1, hash: 'a'.repeat(64) }])) } };
+    baseline: { ledger: { journalCount: 0, postedCount: 0, postedTotals: [] }, valuation: [{ companyId: crypto.randomUUID(), currency: 'INR', amount: '100.00' }], invariant: Object.fromEntries(['inventory_stocks', 'stock_movements', 'PurchaseOrder', 'PurchaseOrderLine', 'GoodsReceipt', 'GoodsReceiptLine', 'roles', 'permissions', 'role_permissions', 'user_permission_grants'].map(t => [t, { count: 1, hash: 'a'.repeat(64) }])) } };
 }
 const rejected = fn => assert.throws(fn, launcher.GuardError);
 test('all four commands require explicit Stage 2 approval', () => {
@@ -47,6 +47,12 @@ test('checkpoint requires exact identity, ready state, fixture and baseline meta
   assert.equal(launcher.validateCheckpoint(checkpoint()).state, 'ready');
   for (const patch of [{ state: 'preparing' }, { oid: '0' }, { oid: '1;drop' }, { host: 'localhost' }, { port: 5433 }, { cluster: 'other' },
     { runtimeRole: 'postgres' }, { migrationRole: 'postgres' }, { fixtures: [] }, { baseline: {} }, { migrations: {} }]) rejected(() => launcher.validateCheckpoint({ ...checkpoint(), ...patch }));
+  const invalidLedger = checkpoint();
+  delete invalidLedger.baseline.ledger;
+  rejected(() => launcher.validateCheckpoint(invalidLedger));
+  const negativeLedger = checkpoint();
+  negativeLedger.baseline.ledger.postedCount = -1;
+  rejected(() => launcher.validateCheckpoint(negativeLedger));
 });
 test('signed checkpoint refuses edits and wrong keys', () => {
   const key = crypto.randomBytes(32).toString('hex'), c = checkpoint();
@@ -126,6 +132,8 @@ test('snapshot reconciles payment amounts, status, ownership, audit and exact mi
   const mock = (b = bill, p = payment, a = [audit]) => ({
     $queryRawUnsafe: async sql => sql.startsWith('SELECT *') ? [{ id: 'synthetic' }] : [{ companyId: 'tenant', currency: 'INR', amount: '100.00' }],
     supplierInvoice: { findMany: async () => [b] }, supplierPayment: { findMany: async () => [p] }, auditLog: { findMany: async () => a },
+    company: { findMany: async () => [{ id: 'tenant', currency: 'INR' }] },
+    account: { findMany: async () => [] }, journalEntry: { findMany: async () => [] },
   });
   const result = await launcher.snapshot(mock()); assert.equal(result.financial.auditCount, 1);
   for (const args of [[{ ...bill, balanceAmount: new Decimal('0') }, payment], [bill, { ...payment, companyId: 'other' }],
@@ -133,6 +141,46 @@ test('snapshot reconciles payment amounts, status, ownership, audit and exact mi
     [bill, { ...payment, paymentDate: new Date('2026-10-14T05:30:00Z') }], [bill, payment, []], [bill, payment, [audit, audit]],
     [{ ...bill, status: 'PAID' }, payment]]) await assert.rejects(() => launcher.snapshot(mock(...args)), launcher.GuardError);
 });
+test('read-only browser snapshot reconciles real ledger models and rejects journal drift', async () => {
+  const D = require('@prisma/client').Prisma.Decimal;
+  const companyId = crypto.randomUUID(), accountOne = crypto.randomUUID(), accountTwo = crypto.randomUUID();
+  const journalId = crypto.randomUUID();
+  const audit = { companyId, event: 'SUPPLIER_PAYMENT_POSTED_TO_LEDGER',
+    details: { entity: 'JOURNAL_ENTRY', entityId: journalId, paymentId: 'synthetic-pay' } };
+  const journal = { id: journalId, companyId, currency: 'INR', entryNumber: 'SYNTHETIC-1',
+    status: 'POSTED', postedById: crypto.randomUUID(), postedAt: new Date('2026-10-14T12:00:00Z'),
+    sourceType: 'SUPPLIER_PAYMENT', sourceId: 'synthetic-pay',
+    totalDebit: new D('40.25'), totalCredit: new D('40.25'), lines: [
+      { accountId: accountOne, debit: new D('40.25'), credit: new D('0') },
+      { accountId: accountTwo, debit: new D('0'), credit: new D('40.25') },
+    ] };
+  function mock(journals = [], audits = []) {
+    return {
+      $queryRawUnsafe: async sql => sql.startsWith('SELECT *') ? [] : [{ companyId, currency: 'INR', amount: '100.00' }],
+      supplierInvoice: { findMany: async () => [] }, supplierPayment: { findMany: async () => [] },
+      auditLog: { findMany: async () => audits }, company: { findMany: async () => [{ id: companyId, currency: 'INR' }] },
+      account: { findMany: async () => [{ id: accountOne, companyId, isGroup: false }, { id: accountTwo, companyId, isGroup: false }] },
+      journalEntry: { findMany: async () => journals },
+    };
+  }
+  const baseline = await launcher.snapshot(mock());
+  assert.deepEqual(baseline.ledger, { journalCount: 0, postedCount: 0, postedTotals: [] });
+  const after = await launcher.snapshot(mock([journal], [audit]));
+  assert.deepEqual(after.ledger.postedTotals, [{ companyId, currency: 'INR', amount: '40.25' }]);
+  launcher.sameInvariants(baseline, after); // A legitimate journal does not mutate the stock baseline.
+  for (const [row, relatedAudits, code] of [
+    [{ ...journal, lines: [journal.lines[0], { ...journal.lines[1], credit: new D('39.25') }] }, [audit], 'UNBALANCED_LEDGER_POSTING'],
+    [{ ...journal, lines: [journal.lines[0], { ...journal.lines[1], accountId: crypto.randomUUID() }] }, [audit], 'CROSS_TENANT_LEDGER_ACCOUNT'],
+    [journal, [], 'LEDGER_POSTING_AUDIT_MISMATCH'],
+    [journal, [audit, audit], 'LEDGER_POSTING_AUDIT_MISMATCH'],
+  ]) {
+    await assert.rejects(() => launcher.snapshot(mock([row], relatedAudits)), error => error.code === code);
+  }
+  const missingModel = mock();
+  delete missingModel.journalEntry;
+  await assert.rejects(() => launcher.snapshot(missingModel), TypeError);
+});
+
 test('real-process refusal occurs before credential loading, checkpoint writes or networking', () => {
   const store = path.resolve(__dirname, '../../node_modules/.cache/browser-acceptance.local');
   const existed = fs.existsSync(store);
