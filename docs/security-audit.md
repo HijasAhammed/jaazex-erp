@@ -1,7 +1,7 @@
 # Jaazex ERP — dependency audit for beta (report-only)
 
 Run `npm run security:audit` in the repo root. This performs two read-only registry
-queries and prints a `JAAZEX_SECURITY_AUDIT_RESULT` JSON line for each:
+queries (explicitly including the backend and frontend workspaces plus root) and prints a `JAAZEX_SECURITY_AUDIT_RESULT` JSON line for each:
 **production-dependencies-only** (`--omit=dev`) and **all-installed-dependencies**.
 
 The results include package names, severity, whether packages are direct dependencies,

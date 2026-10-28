@@ -3,6 +3,13 @@
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const { summarizeAudit } = require('../../scripts/security-audit.cjs');
+const fs = require('node:fs');
+const path = require('node:path');
+
+test('audit covers all npm workspaces and the root', () => {
+  const source = fs.readFileSync(path.resolve(__dirname, '../../scripts/security-audit.cjs'), 'utf8');
+  assert.match(source, /'--workspaces', '--include-workspace-root'/);
+});
 
 test('security audit treats missing registry results as UNAVAILABLE, never clean', () => {
   assert.equal(summarizeAudit({}, 'all').status, 'UNAVAILABLE');

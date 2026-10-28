@@ -45,7 +45,7 @@ function summarizeAudit(report, scope) {
 
 function audit(scope, args) {
   const command = process.platform === 'win32' ? 'npm.cmd' : 'npm';
-  const result = spawnSync(command, ['audit', '--json', ...args], {
+  const result = spawnSync(command, ['audit', '--json', '--workspaces', '--include-workspace-root', ...args], {
     cwd: root, encoding: 'utf8', timeout: 60000, maxBuffer: 12 * 1024 * 1024,
     windowsHide: true,
   });
