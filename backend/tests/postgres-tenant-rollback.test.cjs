@@ -210,3 +210,47 @@ test('stock service cannot issue another tenant product or warehouse', async () 
   assert.equal(after.quantity.toString(),before.quantity.toString());
   assert.equal(await prisma.stockMovement.count({where:{companyId:f.companyB.id}}),0);
 });
+
+test('concurrent stock issues cannot oversell or duplicate movements and audits', async () => {
+  const f = fixture;
+  // Tenant B starts with 25 units. Two independent requests each want 15:
+  // precisely one may succeed, with an auditable 10-unit remainder.
+  const initialB = await prisma.inventoryStock.findUniqueOrThrow({where:{id:f.stockB.id}});
+  assert.equal(initialB.quantity.toString(), '25');
+  const initialA = await prisma.inventoryStock.findUniqueOrThrow({where:{id:f.stockA.id}});
+  const beforeMovements = await prisma.stockMovement.count({where:{companyId:f.companyB.id}});
+  const beforeAudits = await prisma.auditLog.count({where:{
+    companyId:f.companyB.id,event:'STOCK_ISSUE_CREATED',
+  }});
+  const results = await Promise.allSettled([
+    InventoryService.createStockIssue(f.companyB.id,f.userB.id,{
+      productId:f.productB.id,warehouseId:f.warehouseB.id,quantity:15,reason:'CI concurrent first',
+    }),
+    InventoryService.createStockIssue(f.companyB.id,f.userB.id,{
+      productId:f.productB.id,warehouseId:f.warehouseB.id,quantity:15,reason:'CI concurrent second',
+    }),
+  ]);
+  const successes = results.filter(result => result.status === 'fulfilled');
+  const failures = results.filter(result => result.status === 'rejected');
+  assert.equal(successes.length,1,JSON.stringify(results.map(r=>r.status)));
+  assert.equal(failures.length,1);
+  assert.equal(failures[0].reason?.code,'INSUFFICIENT_STOCK');
+
+  const endingB = await prisma.inventoryStock.findUniqueOrThrow({where:{id:f.stockB.id}});
+  assert.equal(endingB.quantity.toString(),'10');
+  const issues = await prisma.stockMovement.findMany({where:{
+    companyId:f.companyB.id,productId:f.productB.id,movementType:'ISSUE',
+  }});
+  assert.equal(issues.length,1);
+  assert.equal(issues[0].quantity.toString(),'15');
+  assert.equal(issues[0].balanceBefore.toString(),'25');
+  assert.equal(issues[0].balanceAfter.toString(),'10');
+  assert.equal(await prisma.stockMovement.count({where:{companyId:f.companyB.id}}),beforeMovements+1);
+  assert.equal(await prisma.auditLog.count({where:{
+    companyId:f.companyB.id,event:'STOCK_ISSUE_CREATED',
+  }}),beforeAudits+1);
+
+  // A concurrent operation for B must never modify A's inventory.
+  const endingA = await prisma.inventoryStock.findUniqueOrThrow({where:{id:f.stockA.id}});
+  assert.equal(endingA.quantity.toString(),initialA.quantity.toString());
+});
