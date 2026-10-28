@@ -72,6 +72,31 @@ GL balances or cross-tenant financial isolation.
 no local browser startup, no new administrator credentials, and no
 hosted database changes are authorized by this review.
 
+## Offline ledger reconciliation and fourth fixture plan
+
+The source-only `backend/scripts/browser-ledger-contract.cjs` introduces a
+**pure, zero-I/O** validation contract for the 18-migration accounting model.
+It rejects cross-company journal accounts, currency mismatches, unbalanced or
+fractional-cent posted lines, duplicate source/request identities, incomplete
+posting metadata and absent/duplicate/mismatched tenant-bound posting audits.
+Totals are calculated separately for each company and currency, never summed
+across INR and AED. Its current source-specific audit rules cover manual,
+sales invoice, customer payment, supplier invoice and supplier payment postings.
+
+The same module exports four **proposed scenario descriptors** (registered
+India GST, UAE VAT, restricted India and unregistered India GST). These are
+planning data **only**, not database fixtures. No tax result is assumed for
+the unregistered scenario until tax-engine and UI acceptance verifies it.
+
+`backend/tests/browser-ledger-contract.test.cjs` runs synthetic in-memory
+success/failure cases in the isolated GitHub workflow. **This validator is
+not yet integrated into the guarded launcher snapshot or checkpoint**, and
+none of its scenario descriptors creates a company or changes grants.
+Before any 18-migration repin or approved Stage 2 execution, review and
+wire the contract into the protected read-only snapshot; add the actual
+disposable fourth fixture and verify account periods/mappings, expense
+posting policy and real-browser transaction evidence.
+
 ## Commands (only after separate Stage 2 authorization)
 
 Run from `D:\JAAZEX TECHNOLOGIES\Jaazex ERP\Code`. The operator must first provide
