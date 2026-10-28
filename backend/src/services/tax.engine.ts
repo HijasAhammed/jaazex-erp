@@ -9,7 +9,8 @@ export type TaxTreatment =
   | 'EXPORT'
   | 'STANDARD_VAT'
   | 'ZERO_RATED'
-  | 'EXEMPT';
+  | 'EXEMPT'
+  | 'UNREGISTERED';
 
 export type PricingMode = 'TAX_EXCLUSIVE' | 'TAX_INCLUSIVE';
 
@@ -18,6 +19,7 @@ export interface TaxContextInput {
   sellerState?: string | null;
   sellerGstin?: string | null;
   sellerTrn?: string | null;
+  gstRegistered?: boolean;
   customerCountry: string;
   customerState?: string | null;
   customerGstin?: string | null;
@@ -106,6 +108,9 @@ export class TaxEngine {
     const sellerCountry = (context.sellerCountry || 'INDIA').trim().toUpperCase();
     const customerCountry = (context.customerCountry || 'INDIA').trim().toUpperCase();
     if (sellerCountry === 'INDIA') {
+      if (context.gstRegistered === false) {
+        return { regime: 'NONE', treatment: 'UNREGISTERED' };
+      }
       if (customerCountry === 'INDIA') {
         const sellerCode = indianGstStateCode(context.sellerState, 'seller');
         const placeOfSupplyCode = indianGstStateCode(context.customerState, 'customer/place-of-supply');
@@ -164,7 +169,7 @@ export class TaxEngine {
 
       // Handle category overrides
       const cat = (line.taxCategory || '').toUpperCase();
-      if (cat.includes('ZERO_RATED') || cat.includes('EXEMPT') || treatment === 'EXPORT' || treatment === 'EXEMPT') {
+      if (regime === 'NONE' || cat.includes('ZERO_RATED') || cat.includes('EXEMPT') || treatment === 'EXPORT' || treatment === 'EXEMPT') {
         rateNum = 0;
       } else if (regime === 'VAT' && treatment === 'STANDARD_VAT' && !line.taxRate) {
         rateNum = 5;

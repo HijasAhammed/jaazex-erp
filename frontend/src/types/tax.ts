@@ -6,7 +6,8 @@ export type TaxTreatment =
   | 'EXPORT'
   | 'STANDARD_VAT'
   | 'ZERO_RATED'
-  | 'EXEMPT';
+  | 'EXEMPT'
+  | 'UNREGISTERED';
 
 export type PricingMode = 'TAX_EXCLUSIVE' | 'TAX_INCLUSIVE';
 

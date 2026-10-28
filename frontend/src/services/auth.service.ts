@@ -10,6 +10,9 @@ import {
 export interface RegisterPayload {
   companyName: string;
   country: 'INDIA' | 'UAE';
+  state?: string;
+  gstRegistered?: boolean;
+  gstin?: string;
   fullName: string;
   email: string;
   password: string;

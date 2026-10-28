@@ -55,6 +55,7 @@ export interface InvoicePdfInvoice {
   invoiceDate: string | Date;
   dueDate: string | Date;
   status: string;
+  taxRegime?: string | null;
   currency: string;
   subtotal: number | string;
   discountAmount?: number | string;
@@ -184,7 +185,7 @@ export class InvoicePdfGenerator {
 
     // Company & Document Header
     drawText((company.name || 'JAAZEX ERP TENANT').slice(0, 39), margin, curY, 'F2', 13, 0.08, 0.15, 0.35);
-    drawRightText('TAX INVOICE', margin + printableWidth, curY, 'F2', 16, 0.15, 0.38, 0.92, 7.5);
+    drawRightText(invoice.taxRegime === 'NONE' ? 'COMMERCIAL INVOICE' : 'TAX INVOICE', margin + printableWidth, curY, 'F2', invoice.taxRegime === 'NONE' ? 12 : 16, 0.15, 0.38, 0.92, 7.5);
 
     curY -= 20;
 
@@ -193,7 +194,7 @@ export class InvoicePdfGenerator {
       company.address,
       [company.city, company.state, company.postalCode].filter(Boolean).join(', '),
       company.country,
-      company.gstin ? `GSTIN: ${company.gstin}` : company.trn ? `TRN: ${company.trn}` : null,
+      company.gstin && invoice.taxRegime !== 'NONE' ? `GSTIN: ${company.gstin}` : company.trn ? `TRN: ${company.trn}` : null,
       company.email ? `Email: ${company.email}` : null,
       company.phone ? `Phone: ${company.phone}` : null,
     ].filter(Boolean) as string[];

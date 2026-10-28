@@ -5,6 +5,7 @@ import { AuditService } from './audit.service';
 import { AuditEvents } from '../constants/audit-events';
 import { Decimal } from '@prisma/client/runtime/library';
 import { resolveProductTax } from '../utils/product-tax-policy';
+import { indianGstStateCode } from '../utils/indian-gst-state';
 
 export class TaxService {
   /**
@@ -28,10 +29,10 @@ export class TaxService {
           gstin: isIndia ? company.gstin || null : null,
           trn: !isIndia ? company.trn || null : null,
           taxRegistrationType: 'REGULAR',
-          taxRegistrationStatus: 'ACTIVE',
+          taxRegistrationStatus: isIndia && !company.gstin ? 'INACTIVE' : 'ACTIVE',
           taxInclusivePricing: false,
           defaultTaxCategory: isIndia ? 'GST_STANDARD' : 'VAT_STANDARD',
-          isRegistered: true,
+          isRegistered: !isIndia || Boolean(company.gstin),
         },
       });
     }
@@ -249,8 +250,12 @@ export class TaxService {
 
     const context: TaxContextInput = {
       sellerCountry: company.country,
+      gstRegistered: company.country === 'INDIA'
+        ? Boolean(taxConfig.isRegistered && taxConfig.taxRegistrationStatus === 'ACTIVE' && (taxConfig.gstin || company.gstin))
+        : undefined,
       sellerState: company.state || taxConfig.state || null,
-      sellerGstin: taxConfig.gstin || company.gstin || null,
+      sellerGstin: company.country === 'INDIA' && taxConfig.isRegistered && taxConfig.taxRegistrationStatus === 'ACTIVE'
+        ? taxConfig.gstin || company.gstin || null : null,
       sellerTrn: taxConfig.trn || company.trn || null,
       customerCountry: customer.country || 'INDIA',
       customerState: customer.state || null,

@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { useNavigate, useLocation, Link, Navigate } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
+import { INDIAN_STATES } from '../utils/indian-states';
 import {
   Building2,
   CheckCircle2,
@@ -22,6 +23,9 @@ export const Register: React.FC = () => {
 
   const [companyName, setCompanyName] = useState('');
   const [country, setCountry] = useState<'INDIA' | 'UAE'>('INDIA');
+  const [companyState, setCompanyState] = useState('');
+  const [gstRegistered, setGstRegistered] = useState(false);
+  const [gstin, setGstin] = useState('');
   const [fullName, setFullName] = useState('');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
@@ -65,11 +69,23 @@ export const Register: React.FC = () => {
       return;
     }
 
+    if (country === 'INDIA' && !companyState) {
+      setErrorMessage('Select the state where your Indian business is registered.');
+      return;
+    }
+    if (country === 'INDIA' && gstRegistered && !/^[0-9]{2}[A-Z]{5}[0-9]{4}[A-Z1-9][A-Z0-9]Z[A-Z0-9]$/.test(gstin.trim().toUpperCase())) {
+      setErrorMessage('Enter a valid GSTIN or select Not registered for GST.');
+      return;
+    }
+
     setIsSubmitting(true);
     try {
       const result = await register({
         companyName: companyName.trim(),
         country,
+        state: country === 'INDIA' ? companyState : undefined,
+        gstRegistered: country === 'INDIA' && gstRegistered,
+        gstin: country === 'INDIA' && gstRegistered ? gstin.trim().toUpperCase() : undefined,
         fullName: fullName.trim(),
         email: email.trim(),
         password,
@@ -206,6 +222,37 @@ export const Register: React.FC = () => {
               </button>
             </div>
           </div>
+
+          {country === 'INDIA' && (
+            <div className="space-y-3 rounded-xl border border-slate-700 bg-slate-900/60 p-4">
+              <label className="block text-xs font-semibold text-slate-300">
+                Business state / Union Territory *
+                <select required value={companyState} disabled={isSubmitting}
+                  onChange={e => setCompanyState(e.target.value)}
+                  className="mt-1 w-full px-3 py-2.5 rounded-lg bg-slate-950 border border-slate-700 text-white">
+                  <option value="">Select business state</option>
+                  {INDIAN_STATES.map(state => <option key={state} value={state}>{state}</option>)}
+                </select>
+              </label>
+              <label className="flex items-start gap-2 text-xs text-slate-200">
+                <input type="checkbox" checked={gstRegistered} disabled={isSubmitting}
+                  onChange={e => { setGstRegistered(e.target.checked); if (!e.target.checked) setGstin(''); }}
+                  className="mt-0.5" />
+                <span>My business is registered for Indian GST and has a GSTIN</span>
+              </label>
+              {gstRegistered ? (
+                <label className="block text-xs text-slate-300">Business GSTIN *
+                  <input required maxLength={15} value={gstin} disabled={isSubmitting}
+                    onChange={e => setGstin(e.target.value.toUpperCase())}
+                    className="mt-1 w-full px-3 py-2.5 rounded-lg bg-slate-950 border border-slate-700 text-white"
+                    placeholder="32ABCDE1234F1Z5" />
+                </label>
+              ) : (
+                <p className="text-xs text-amber-300">Unregistered business: Jaazex ERP will generate ordinary commercial invoices without collecting GST. You can add your GSTIN later in Company Settings.</p>
+              )}
+              <p className="text-[11px] text-slate-400">GST registration rules also depend on turnover, business activities and statutory exceptions; confirm eligibility with an accountant.</p>
+            </div>
+          )}
 
           {/* Admin Name */}
           <div>

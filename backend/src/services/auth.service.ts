@@ -110,9 +110,29 @@ export class AuthService {
           name: input.companyName,
           country: input.country,
           currency: input.country === 'INDIA' ? 'INR' : 'AED',
+          state: input.country === 'INDIA' ? input.state : null,
+          gstin: input.country === 'INDIA' && input.gstRegistered ? input.gstin?.toUpperCase() : null,
           status: 'ACTIVE',
         },
       });
+
+      // Initialize GST registration status atomically with company creation.
+      // An unregistered Indian business may only issue non-GST commercial invoices.
+      if (input.country === 'INDIA') {
+        await tx.companyTaxConfig.create({
+          data: {
+            companyId: company.id,
+            taxRegime: 'GST',
+            state: input.state!,
+            gstin: input.gstRegistered ? input.gstin?.toUpperCase() : null,
+            taxRegistrationType: input.gstRegistered ? 'REGULAR' : 'UNREGISTERED',
+            taxRegistrationStatus: input.gstRegistered ? 'ACTIVE' : 'INACTIVE',
+            defaultTaxCategory: 'GST_STANDARD',
+            isRegistered: input.gstRegistered,
+            taxInclusivePricing: false,
+          },
+        });
+      }
 
       // b2. Assign Default Enterprise Subscription Plan
       if (defaultPlan) {
