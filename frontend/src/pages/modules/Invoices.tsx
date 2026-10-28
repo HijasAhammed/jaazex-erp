@@ -666,6 +666,8 @@ export const Invoices: React.FC = () => {
                           type="number"
                           min="1"
                           placeholder="Qty"
+                          aria-label={`Quantity for invoice item ${idx + 1}`}
+                          onFocus={event => event.currentTarget.select()}
                           value={line.quantity}
                           onChange={(e) => {
                             const updated = [...formLines];
@@ -682,6 +684,8 @@ export const Invoices: React.FC = () => {
                           min="0"
                           step="0.01"
                           placeholder="Unit Price"
+                          aria-label={`Unit price for invoice item ${idx + 1}`}
+                          onFocus={event => event.currentTarget.select()}
                           value={line.unitPrice}
                           onChange={(e) => {
                             const updated = [...formLines];
