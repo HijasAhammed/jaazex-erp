@@ -143,8 +143,15 @@ test('real-process refusal occurs before credential loading, checkpoint writes o
     assert.equal(fs.existsSync(store), existed);
   }
 });
-test('approved real-process command with missing credential refuses before any database or port operation', () => {
+test('approved real-process command refuses migration drift or missing credential before database access', () => {
+  const directory = path.resolve(__dirname, '../prisma/migrations');
+  const actual = fs.readdirSync(directory)
+    .filter(name => fs.existsSync(path.join(directory, name, 'migration.sql'))).sort();
+  const expectedCode = JSON.stringify(actual) === JSON.stringify(Object.keys(launcher.MIGRATIONS))
+    ? 'PROTECTED_CREDENTIAL_FILE_REQUIRED'
+    : 'UNEXPECTED_LOCAL_MIGRATION';
   const result = spawnSync(process.execPath, [path.resolve(__dirname, '../scripts/browser-acceptance.cjs'), 'prepare', '--confirm-new-disposable'], {
     env: { SystemRoot: process.env.SystemRoot, PATH: process.env.PATH, ...approval }, encoding: 'utf8', timeout: 10000, windowsHide: true });
-  assert.equal(result.status, 1); assert.match(result.stderr, /PROTECTED_CREDENTIAL_FILE_REQUIRED/);
+  assert.equal(result.status, 1);
+  assert.equal(JSON.parse(result.stderr).code, expectedCode);
 });
