@@ -36,6 +36,9 @@ jobs:
           npm install --package-lock-only --ignore-scripts --no-fund
           # npm audit fix returns 1 while vulnerabilities remain even if it applied safe patches.
           # Never force semver-major upgrades without compatibility review.
+          # npm audit fix returns 1 when some major-version advisories remain.
+          # Disable the ERR diagnostics trap for this expected nonzero status.
+          trap - ERR
           set +e
           npm audit fix --package-lock-only --ignore-scripts --workspaces --include-workspace-root --no-fund
           fix_status=$?
