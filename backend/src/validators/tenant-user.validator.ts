@@ -1,6 +1,9 @@
 import { z } from 'zod';
 import { registerSchema } from './auth.validator';
 
+// The company registration schema adds cross-field GST checks; user creation reuses its base fields.
+const registrationFields = registerSchema.innerType().shape;
+
 export const tenantUserId = z.string().uuid();
 export const listTenantUsersSchema = z.object({
   page: z.coerce.number().int().min(1).default(1),
@@ -8,13 +11,13 @@ export const listTenantUsersSchema = z.object({
   search: z.string().trim().max(100).optional(),
 }).strict();
 export const createTenantUserSchema = z.object({
-  fullName: registerSchema.shape.fullName,
-  email: registerSchema.shape.email.max(254),
-  password: registerSchema.shape.password.max(128),
+  fullName: registrationFields.fullName,
+  email: registrationFields.email.max(254),
+  password: registrationFields.password.max(128),
   roleId: tenantUserId,
 }).strict();
 export const updateTenantUserSchema = z.object({
-  fullName: registerSchema.shape.fullName.optional(),
+  fullName: registrationFields.fullName.optional(),
   roleId: tenantUserId.optional(),
   status: z.enum(['ACTIVE', 'INACTIVE', 'SUSPENDED']).optional(),
 }).strict().refine(data => Object.keys(data).length > 0, 'No changes supplied');
