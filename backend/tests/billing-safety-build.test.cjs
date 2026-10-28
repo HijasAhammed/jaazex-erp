@@ -103,3 +103,42 @@ test('GST code and canonical label normalization distinguish same state from ano
   assert.equal(indianGstStateCode('Karnataka','customer'),'29');
   assert.notEqual(indianGstStateCode('Tamil Nadu','customer'),'32');
 });
+
+const { registerSchema } = require('../dist/validators/auth.validator');
+
+const registration = {
+  companyName: 'Demo Kochi Store', country: 'INDIA', state: 'Kerala',
+  fullName: 'Demo Administrator', email: 'testing@example.com',
+  password: 'ExampleStrong1!', activationCode: 'JZX-ERP-ABCD-1234'
+};
+test('Indian onboarding requires state but does not require GST registration', () => {
+  assert.equal(registerSchema.safeParse({...registration, state: undefined}).success, false);
+  const result = registerSchema.parse(registration);
+  assert.equal(result.gstRegistered, false);
+});
+test('Indian GST onboarding accepts matching GSTIN and rejects mismatch', () => {
+  const valid = registerSchema.safeParse({...registration, gstRegistered:true,gstin:'32ABCDE1234F1Z5'});
+  assert.equal(valid.success, true);
+  const invalid = registerSchema.safeParse({...registration, state:'Karnataka',gstRegistered:true,gstin:'32ABCDE1234F1Z5'});
+  assert.equal(invalid.success, false);
+  assert.equal(registerSchema.safeParse({...registration,gstRegistered:true}).success,false);
+});
+test('Unregistered Indian business cannot calculate or collect GST', () => {
+  const inv = TaxEngine.calculate({
+    sellerCountry:'INDIA',customerCountry:'INDIA',gstRegistered:false
+  },gstLine());
+  assert.equal(inv.taxRegime,'NONE');
+  assert.equal(inv.taxTreatment,'UNREGISTERED');
+  assert.equal(inv.totalTax.toString(),'0');
+  assert.equal(inv.totalAmount.toString(),'100');
+  assert.equal(inv.cgstTotal.toString(),'0');
+  assert.equal(inv.igstTotal.toString(),'0');
+});
+test('Invoice PDF labels unregistered billing commercial, not tax invoice', () => {
+  const invoice=sample(1,'INDIA');
+  invoice.invoice.taxRegime='NONE';
+  invoice.invoice.totalTax=0;
+  const pdf=InvoicePdfGenerator.generate(invoice).toString('latin1');
+  assert.ok(pdf.includes('COMMERCIAL INVOICE'));
+  assert.equal(pdf.includes('(TAX INVOICE)'),false);
+});
