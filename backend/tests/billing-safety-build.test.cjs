@@ -5,6 +5,27 @@ const { indianFinancialYear, gstReviewAdvice } = require('../dist/utils/gst-revi
 const assert = require('node:assert/strict');
 const { resolveProductTax } = require('../dist/utils/product-tax-policy');
 const { InvoicePdfGenerator } = require('../dist/utils/invoice-pdf-generator');
+const { parseGrantArguments } = require('../scripts/provision-user-grants.cjs');
+
+test('Expenses grants require explicit authorization and specific tenant/user targeting', () => {
+  const argv = [
+    '--authorize-user-grants',
+    '--company-code', 'JZX-IND-000001',
+    '--user-id', 'a1000000-0000-4000-8000-000000000001',
+    '--actor-id', 'a2000000-0000-4000-8000-000000000002',
+    '--reason', 'Explicit beta expenses access approved by platform operator',
+    '--permission', 'expenses.read',
+    '--permission', 'expenses.create',
+    '--permission', 'expenses.update'
+  ];
+  const environment = { USER_PERMISSION_GRANTS_AUTHORIZED: 'true' };
+  const parsed = parseGrantArguments(argv, environment);
+  assert.deepEqual(parsed.permissions, ['expenses.read', 'expenses.create', 'expenses.update']);
+  assert.throws(() => parseGrantArguments(argv, {}));
+  assert.throws(() => parseGrantArguments(argv.filter(arg => arg !== '--authorize-user-grants'), environment));
+  assert.throws(() => parseGrantArguments([...argv,'--permission','users.update'], environment));
+  assert.throws(() => parseGrantArguments([...argv,'--permission','expenses.read'], environment));
+});
 
 test('GST review uses Indian financial-year boundaries, including IST midnight rollover', () => {
   const before = indianFinancialYear(new Date('2026-03-31T18:29:59Z'));

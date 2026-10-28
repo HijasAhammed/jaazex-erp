@@ -7,7 +7,12 @@ import { AppError } from '../utils/app-error';
 import { transactionLock } from './stock-write.service';
 
 // Expanding this privileged allowlist requires a separate reviewed change.
-export const grantableUserPermissions = ['supplier_invoices.read', 'supplier_invoices.create', 'supplier_invoices.finalize', 'supplier_payments.read', 'supplier_payments.create'] as const;
+export const grantableUserPermissions = [
+  'supplier_invoices.read', 'supplier_invoices.create', 'supplier_invoices.finalize',
+  'supplier_payments.read', 'supplier_payments.create',
+  // Explicitly reviewed tenant-scoped financial permissions; never auto-granted by signup or a deploy.
+  'expenses.read', 'expenses.create', 'expenses.update',
+] as const;
 const id = z.string().uuid().transform(value => value.toLowerCase());
 const inputSchema = z.object({
   companyId: id, userId: id,

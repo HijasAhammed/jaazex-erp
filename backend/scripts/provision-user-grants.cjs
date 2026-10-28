@@ -19,7 +19,8 @@ function parseGrantArguments(argv, environment) {
     || ![values['--user-id'], values['--actor-id']].every(value => /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(value || ''))
     || !values['--reason'] || values['--reason'].trim().length < 10 || values['--reason'].trim().length > 500
     || !permissions.length || permissions.length > 5 || new Set(permissions).size !== permissions.length
-    || permissions.some(name => !['supplier_invoices.read', 'supplier_invoices.create', 'supplier_invoices.finalize', 'supplier_payments.read', 'supplier_payments.create'].includes(name))) throw Error('Grant arguments rejected.');
+    || permissions.some(name => !['supplier_invoices.read', 'supplier_invoices.create', 'supplier_invoices.finalize', 'supplier_payments.read', 'supplier_payments.create',
+      'expenses.read', 'expenses.create', 'expenses.update'].includes(name))) throw Error('Grant arguments rejected.');
   return {companyCode: values['--company-code'], userId: values['--user-id'].toLowerCase(), actorUserId: values['--actor-id'].toLowerCase(), reason: values['--reason'].trim(), permissions};
 }
 async function main() {
