@@ -9,6 +9,25 @@ const { parseGrantArguments } = require('../scripts/provision-user-grants.cjs');
 
 const { requiresInvoiceTaxRecalculation } = require('../dist/utils/draft-invoice-update-policy');
 
+const { debitUnallocatedStock } = require('../dist/utils/invoice-stock-policy');
+
+test('stock debit uses exact decimal math and never rounds fractional balance', () => {
+  const result = debitUnallocatedStock('0.3000', '0.1000', 'Test product');
+  assert.equal(result.before.toString(), '0.3');
+  assert.equal(result.requested.toString(), '0.1');
+  assert.equal(result.after.toString(), '0.2');
+  const cents = debitUnallocatedStock('1.0000', '0.3333', 'Test product');
+  assert.equal(cents.after.toString(), '0.6667');
+});
+
+test('stock debit rejects negative, zero, NaN or insufficient quantities', () => {
+  for (const quantity of ['0', '-1', 'NaN']) {
+    assert.throws(() => debitUnallocatedStock('10', quantity, 'Test product'), e => e.code === 'INVALID_STOCK_QUANTITY');
+  }
+  assert.throws(() => debitUnallocatedStock('0.3', '0.3001', 'Test product'), e => e.code === 'INSUFFICIENT_STOCK');
+  assert.throws(() => debitUnallocatedStock('-1', '1', 'Test product'), e => e.code === 'INVALID_STOCK_QUANTITY');
+});
+
 test('draft metadata changes preserve saved tax and line snapshots', () => {
   for (const input of [
     {}, { notes: 'Updated note' }, { dueDate: new Date('2026-12-31') },

@@ -7,6 +7,7 @@ import { AppError } from '../utils/app-error';
 import { Decimal } from '@prisma/client/runtime/library';
 import type { CreateSalesInvoiceInput, UpdateSalesInvoiceInput } from '../validators/sales.validator';
 import { TaxService } from './tax.service';
+import { debitUnallocatedStock } from '../utils/invoice-stock-policy';
 import { requiresInvoiceTaxRecalculation } from '../utils/draft-invoice-update-policy';
 
 export class SalesInvoiceService {
@@ -480,23 +481,17 @@ export class SalesInvoiceService {
       }
 
       if (product.isStockTracked) {
+        // Invoices do not specify a bin. Do not consume an arbitrary location
+        // when multiple inventory-stock rows exist in the same warehouse.
         const stock = await prisma.inventoryStock.findFirst({
           where: {
             companyId,
             productId: line.productId,
             warehouseId: invoice.warehouseId!,
+            locationId: null,
           },
         });
-
-        const available = Number(stock?.quantity || 0);
-        const requested = Number(line.quantity);
-
-        if (available < requested) {
-          throw AppError.badRequest(
-            `Insufficient stock for product "${product.name}". Available: ${available}, Required: ${requested}`,
-            'INSUFFICIENT_STOCK'
-          );
-        }
+        debitUnallocatedStock(stock?.quantity || 0, line.quantity, product.name);
       }
     }
 
@@ -512,7 +507,7 @@ export class SalesInvoiceService {
         if (!product || !product.isStockTracked) continue;
 
         const stock = await tx.inventoryStock.findFirst({
-          where: { companyId, productId: line.productId, warehouseId: invoice.warehouseId! },
+          where: { companyId, productId: line.productId, warehouseId: invoice.warehouseId!, locationId: null },
         });
 
         if (!stock) {
@@ -522,18 +517,9 @@ export class SalesInvoiceService {
           );
         }
 
-        const oldQty = Number(stock.quantity);
-        const requested = Number(line.quantity);
-
-        if (oldQty < requested) {
-          throw AppError.badRequest(
-            `Insufficient stock for "${product.name}". Available: ${oldQty}, Required: ${requested}`,
-            'INSUFFICIENT_STOCK'
-          );
-        }
-
-        const newQty = oldQty - requested;
-        const avgCost = Number(stock.averageCost);
+        const { before: oldQty, requested, after: newQty } =
+          debitUnallocatedStock(stock.quantity, line.quantity, product.name);
+        const avgCost = stock.averageCost;
 
         // Update inventory stock
         await tx.inventoryStock.update({
@@ -610,19 +596,26 @@ export class SalesInvoiceService {
       );
     }
 
-    const invoice = await prisma.salesInvoice.update({
-      where: { id },
-      data: { status: 'CANCELLED' },
-    });
+    return prisma.$transaction(async tx => {
+      // The draft check and state transition must be atomic with finalization.
+      // If a concurrent finalizer has already changed status, do not cancel it.
+      const changed = await tx.salesInvoice.updateMany({
+        where: { id, companyId, status: 'DRAFT', updatedAt: existing.updatedAt },
+        data: { status: 'CANCELLED' },
+      });
+      if (changed.count !== 1) {
+        throw AppError.conflict('Invoice changed or was finalized; reload before cancelling', 'INVOICE_CHANGED');
+      }
 
-    await AuditService.log({
-      companyId,
-      userId,
-      event: AuditEvents.SALES_INVOICE_CANCELLED,
-      details: { invoiceId: id, invoiceNumber: existing.invoiceNumber },
-    });
+      await AuditService.log({
+        companyId,
+        userId,
+        event: AuditEvents.SALES_INVOICE_CANCELLED,
+        details: { invoiceId: id, invoiceNumber: existing.invoiceNumber },
+      }, tx);
 
-    return invoice;
+      return tx.salesInvoice.findFirstOrThrow({ where: { id, companyId } });
+    });
   }
 
   /**
