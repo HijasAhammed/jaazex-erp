@@ -54,6 +54,10 @@ jobs:
           npm ci --include=dev --no-fund
           npm run prisma:generate -w backend
           npm run build -w backend
+      - name: Verify guarded browser launcher refusal without a database
+        # Pure refusal/contract tests only: no Stage 2 approval, credentials,
+        # browser sessions, service start, or browser fixture initialization.
+        run: node --test --test-concurrency=1 backend/tests/browser-acceptance-launcher.test.cjs
       - name: Assert exact disposable database destination before migrations
         shell: bash
         run: |

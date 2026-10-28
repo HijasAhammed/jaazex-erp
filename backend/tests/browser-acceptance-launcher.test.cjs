@@ -66,6 +66,26 @@ test('database name/OID/role must all independently match', () => {
   launcher.checkIdentity(i, c, c.runtimeRole);
   for (const patch of [{ database: 'jaazex_erp' }, { oid: '999' }, { role: 'postgres' }]) rejected(() => launcher.checkIdentity({ ...i, ...patch }, c, c.runtimeRole));
 });
+test('preflight refuses stale migration pins without credentials or database access', async () => {
+  const directory = path.resolve(__dirname, '../prisma/migrations');
+  const actual = fs.readdirSync(directory)
+    .filter(name => fs.existsSync(path.join(directory, name, 'migration.sql'))).sort();
+  const expected = Object.keys(launcher.MIGRATIONS);
+  const store = path.resolve(__dirname, '../../node_modules/.cache/browser-acceptance.local');
+  const preexisting = fs.existsSync(store);
+  // With drift, main must stop at localMigrations(), before credentialFile()
+  // or any catalog/database/port operation. Use a synthetic approval argument,
+  // never operator credentials or process.env; no Stage 2 activity occurs.
+  const shouldReject = JSON.stringify(actual) !== JSON.stringify(expected)
+    ? 'UNEXPECTED_LOCAL_MIGRATION'
+    : 'PROTECTED_CREDENTIAL_FILE_REQUIRED';
+  await assert.rejects(
+    launcher.main(['verify'], approval),
+    error => error instanceof launcher.GuardError && error.safeCode === shouldReject,
+  );
+  assert.equal(fs.existsSync(store), preexisting, 'refusal may not create checkpoint storage');
+});
+
 test('exact thirteen completed matching migrations only', () => {
   const rows = Object.entries(launcher.MIGRATIONS).map(([migration_name, checksum]) => ({ migration_name, checksum, completed: true, rolled_back: false }));
   launcher.checkMigrations(rows);

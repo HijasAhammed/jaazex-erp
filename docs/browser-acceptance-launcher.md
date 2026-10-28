@@ -5,6 +5,36 @@ No database, roles, fixtures, checkpoints or running services were created durin
 implementation. Existing development launchers, ports 5100/3001 and credentials
 are unchanged. No package.json aliases were added.
 
+## Current branch compatibility blocker (2026-10-29)
+
+**DO NOT RUN the browser-acceptance commands below against the current checkout.**
+This is a preserved implementation/reference procedure, not approval to execute.
+The launcher pins **13** reviewed migrations but the current repository checks in
+**18**. Its `localMigrations()` check refuses with `UNEXPECTED_LOCAL_MIGRATION`
+before protected credential loading, any database creation, migration, fixture
+write or service startup. The refusal is intentional; do not bypass it by
+removing migrations, downgrading the schema, changing hashes without review, or
+reusing a previously prepared database.
+
+Five later migrations require independent schema/fixture/permission/reconciliation
+review before updating the launcher and its pinned checksums:
+
+- `20261021180000_expense_recording`: expense categories, expenses and tenant keys.
+- `20261021200000_quotations_management`: quotations and quotation lines.
+- `20261021220000_accounting_general_ledger`: accounts and journal ledger.
+- `20261021230000_accounting_periods_and_sales_posting`: periods, account mappings and journal posting identity.
+- `20261021235000_supplier_finance_and_expense_posting`: finance/expense mapping changes.
+
+Review the synthetic fixture seed, roles/permissions and entitlements, runtime
+grants for new tables, immutable stock baseline, financial posting baseline,
+journals and posting audit invariants, and all acceptance scenarios. After
+code changes, run only the documented **non-database refusal/unit tests**
+until separate Stage 2 authorization explicitly covers the new disposable
+database, roles, migrations, fixtures, service startup and financial writes.
+The isolated GitHub Actions workflow runs these refusal tests before its
+own unrelated disposable CI database migrations; it does not authorize
+the safeguarded local browser environment.
+
 ## Commands (only after separate Stage 2 authorization)
 
 Run from `D:\JAAZEX TECHNOLOGIES\Jaazex ERP\Code`. The operator must first provide
