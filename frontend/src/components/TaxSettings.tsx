@@ -55,6 +55,7 @@ export const TaxSettings: React.FC = () => {
 const TaxSettingsForm: React.FC<{ companyId: string; country: string }> = ({ companyId, country }) => {
   const isIndia = country === 'INDIA';
   const { showToast } = useToast();
+  const { refreshProfile } = useAuth();
   const [draft, setDraft] = useState<UpdateTaxConfigInput | null>(null);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
@@ -109,6 +110,9 @@ const TaxSettingsForm: React.FC<{ companyId: string; country: string }> = ({ com
       setDraft(saved);
       setSuccess('Tax settings saved.');
       showToast('Tax settings saved.', 'success');
+      // Refresh company.state/GSTIN in the signed-in profile. Invoice quick-add
+      // uses this state as the default place of supply for local customers.
+      await refreshProfile();
     } catch (reason) {
       if (mounted.current) setError(`${errorMessage(reason)} Save was not confirmed; reload tax settings before retrying if the outcome is uncertain.`);
     } finally {

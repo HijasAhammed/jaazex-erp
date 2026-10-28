@@ -69,7 +69,7 @@ export class TaxService {
           state: isIndia ? company.state || null : null,
           gstin: isIndia ? company.gstin || null : null,
           trn: !isIndia ? company.trn || null : null,
-          taxRegistrationType: 'REGULAR',
+          taxRegistrationType: isIndia && !company.gstin ? 'UNREGISTERED' : 'REGULAR',
           taxRegistrationStatus: isIndia && !company.gstin ? 'INACTIVE' : 'ACTIVE',
           taxInclusivePricing: false,
           defaultTaxCategory: isIndia ? 'GST_STANDARD' : 'VAT_STANDARD',
@@ -106,11 +106,18 @@ export class TaxService {
     if (data.taxRegime && data.taxRegime !== (company.country === 'INDIA' ? 'GST' : 'VAT')) {
       throw AppError.badRequest('Tax regime cannot be changed across jurisdictions.', 'TAX_JURISDICTION_MISMATCH');
     }
-    const finalState = data.state !== undefined ? data.state : company.state || previous.state;
+    const finalState = data.state !== undefined ? data.state : previous.state || company.state;
     const finalGstin = data.gstin !== undefined
       ? data.gstin?.trim().toUpperCase() || null : previous.gstin || company.gstin;
     const finalActive = data.isRegistered !== undefined
       ? data.isRegistered : Boolean(previous.isRegistered && finalGstin);
+    // Turning GST registration off must also disable the billing-active status.
+    // Turning it back on with a GSTIN should default to ACTIVE unless the
+    // caller explicitly requests PENDING or INACTIVE.
+    const finalStatus = company.country === 'INDIA'
+      ? !finalActive ? 'INACTIVE'
+        : data.taxRegistrationStatus || (data.isRegistered === true && !previous.isRegistered ? 'ACTIVE' : previous.taxRegistrationStatus)
+      : data.taxRegistrationStatus || previous.taxRegistrationStatus;
 
     if (company.country === 'INDIA') {
       const stateCode = indianGstStateCode(finalState, 'company');
@@ -136,7 +143,10 @@ export class TaxService {
       throw AppError.badRequest('Invalid TRN format. Expected 15 numeric digits (e.g. 100123456789003)', 'INVALID_TRN');
     }
 
-    const config = await prisma.companyTaxConfig.upsert({
+    // Update both sources of company identity together. Never leave a changed
+    // registration state or GSTIN in only one table after a partial failure.
+    const config = await prisma.$transaction(async tx => {
+      const updated = await tx.companyTaxConfig.upsert({
       where: { companyId },
       update: {
         ...(data.taxRegime && { taxRegime: data.taxRegime }),
@@ -144,27 +154,27 @@ export class TaxService {
         ...(company.country === 'INDIA' && { gstin: finalGstin }),
         ...(data.trn !== undefined && { trn: data.trn }),
         ...(data.taxRegistrationType !== undefined && { taxRegistrationType: data.taxRegistrationType }),
-        ...(data.taxRegistrationStatus && { taxRegistrationStatus: data.taxRegistrationStatus }),
+        taxRegistrationStatus: finalStatus,
         ...(data.taxInclusivePricing !== undefined && { taxInclusivePricing: data.taxInclusivePricing }),
         ...(data.defaultTaxCategory !== undefined && { defaultTaxCategory: data.defaultTaxCategory }),
         ...(company.country === 'INDIA' ? { isRegistered: finalActive, taxRegistrationType: finalActive ? 'REGULAR' : 'UNREGISTERED' } : data.isRegistered !== undefined ? { isRegistered: data.isRegistered } : {}),
       },
       create: {
         companyId,
-        taxRegime: data.taxRegime || 'GST',
-        state: data.state || null,
+        taxRegime: company.country === 'INDIA' ? 'GST' : 'VAT',
+        state: company.country === 'INDIA' ? finalState : null,
         gstin: company.country === 'INDIA' ? finalGstin : null,
         trn: data.trn || null,
         taxRegistrationType: company.country === 'INDIA' && !finalActive ? 'UNREGISTERED' : data.taxRegistrationType || 'REGULAR',
-        taxRegistrationStatus: data.taxRegistrationStatus || 'ACTIVE',
+        taxRegistrationStatus: finalStatus,
         taxInclusivePricing: data.taxInclusivePricing || false,
-        defaultTaxCategory: data.defaultTaxCategory || 'GST_STANDARD',
+        defaultTaxCategory: data.defaultTaxCategory || (company.country === 'INDIA' ? 'GST_STANDARD' : 'VAT_STANDARD'),
         isRegistered: company.country === 'INDIA' ? finalActive : data.isRegistered !== undefined ? data.isRegistered : true,
       },
     });
 
-    // Also update company fields if provided
-    await prisma.company.update({
+      // Update the tenant identity inside the same transaction.
+      await tx.company.update({
       where: { id: companyId },
       data: {
         ...(data.state !== undefined && { state: data.state }),
@@ -174,11 +184,24 @@ export class TaxService {
       },
     });
 
-    await AuditService.log({
-      companyId,
-      userId,
-      event: AuditEvents.TAX_CONFIG_UPDATED,
-      details: { action: 'UPDATE_TAX_CONFIG', taxRegime: config.taxRegime, gstin: config.gstin, trn: config.trn },
+      // Audited atomically; do not persist full tax IDs in the audit details.
+      await tx.auditLog.create({
+        data: {
+          companyId,
+          userId,
+          event: AuditEvents.TAX_CONFIG_UPDATED,
+          details: {
+            action: 'UPDATE_TAX_CONFIG',
+            taxRegime: updated.taxRegime,
+            registrationEnabled: updated.isRegistered,
+            registrationStatus: updated.taxRegistrationStatus,
+            stateCode: company.country === 'INDIA' ? indianGstStateCode(finalState, 'company') : null,
+            gstinPresent: Boolean(updated.gstin),
+            trnPresent: Boolean(updated.trn),
+          },
+        },
+      });
+      return updated;
     });
 
     return config;
@@ -323,7 +346,7 @@ export class TaxService {
       gstRegistered: company.country === 'INDIA'
         ? Boolean(taxConfig.isRegistered && taxConfig.taxRegistrationStatus === 'ACTIVE' && (taxConfig.gstin || company.gstin))
         : undefined,
-      sellerState: company.state || taxConfig.state || null,
+      sellerState: taxConfig.state || company.state || null,
       sellerGstin: company.country === 'INDIA' && taxConfig.isRegistered && taxConfig.taxRegistrationStatus === 'ACTIVE'
         ? taxConfig.gstin || company.gstin || null : null,
       sellerTrn: taxConfig.trn || company.trn || null,

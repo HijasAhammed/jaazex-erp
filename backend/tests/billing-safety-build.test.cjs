@@ -142,6 +142,15 @@ test('missing or misspelled Indian state fails closed rather than incorrectly us
   }
   assert.throws(() => indianGstStateCode('', 'seller'), error => error.code === 'GST_STATE_REQUIRED');
 });
+test('GSTIN registration can be turned off without applying Indian GST', () => {
+  const data = TaxEngine.calculate({
+    sellerCountry: 'INDIA', customerCountry: 'INDIA', sellerState: 'Kerala',
+    customerState: 'Kerala', gstRegistered: false, sellerGstin: null,
+  }, gstLine());
+  assert.equal(data.taxRegime, 'NONE');
+  assert.equal(data.totalTax.toString(), '0');
+});
+
 test('GST code and canonical label normalization distinguish same state from another', () => {
   assert.equal(indianGstStateCode('Kerala','seller'),indianGstStateCode('32','customer'));
   assert.equal(indianGstStateCode('Karnataka','customer'),'29');
