@@ -35,7 +35,7 @@ export const SuperAdminRoute: React.FC = () => {
             Your current account role is <span className="font-mono text-amber-400 font-semibold">{user?.role}</span>.
           </p>
           <Link
-            to="/workspace/dashboard"
+            to="/dashboard"
             className="inline-flex items-center justify-center gap-2 px-5 py-2.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white font-medium text-sm transition-colors shadow-lg shadow-indigo-600/20"
           >
             <ArrowLeft className="w-4 h-4" />

@@ -112,7 +112,11 @@ export const createSalesInvoiceSchema = z.object({
   customerId: z.string().uuid('Invalid customer ID'),
   salesOrderId: z.string().uuid().optional().nullable(),
   invoiceDate: z.coerce.date().optional(),
-  dueDate: z.coerce.date({ error: 'Due date is required' }),
+  // Avoid coercing null / empty input into 1970-01-01; this is a required date.
+  dueDate: z.preprocess(
+    value => value === null || value === '' ? undefined : value,
+    z.coerce.date({ error: 'Due date is required' })
+  ),
   warehouseId: z.string().uuid('Invalid warehouse ID').optional().nullable(),
   currency: z.enum(['INR', 'AED']).optional(),
   notes: z.string().max(1000).optional().nullable(),
