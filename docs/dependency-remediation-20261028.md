@@ -67,3 +67,18 @@ A first isolated attempt updates the backend validation library to Zod
 must pass TypeScript compilation and request validation tests. If
 validation APIs change or runtime semantics differ, this migration must
 be reviewed separately; do not merge solely because npm audit is clean.
+
+## Verified isolated remediation evidence — 2026-10-28
+
+- GitHub Actions run `40670717704` passed, including regeneration of
+  `package-lock.json` and a reproducible `npm ci` under npm 10.9.9.
+- Backend focused tests: **40 passed**. Frontend focused tests: **5 passed**.
+- `npm ci` and explicit production/full `npm audit` each reported
+  **zero known vulnerabilities** on the proposed dependency tree.
+- The Zod 4 migration uses `ZodError.issues`, the unified Zod 4 `error`
+  parameter, and reusable base registration fields to preserve the
+  tenant-user and Indian GST cross-field validation flows.
+- The verified lockfile was committed as `3e558f9`. The separate CI audit
+  gate is now strict to catch any future reintroduced advisories.
+- This is **not** a penetration test or signed-in multi-tenant workflow
+  acceptance. No merge or Render deployment has been performed.

@@ -70,6 +70,10 @@ jobs:
           npm audit --workspaces --include-workspace-root --audit-level=low || true
           echo "Unresolved advisories require independent review; passing build is not beta approval."
 
+      - name: Enforce zero known npm advisories in candidate
+        run: |
+          npm audit --workspaces --include-workspace-root --audit-level=low
+
       - name: Commit verified lockfile only to candidate branch
         if: success()
         run: |
