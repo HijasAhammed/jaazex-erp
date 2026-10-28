@@ -176,7 +176,7 @@ const ReportsContent: React.FC = () => {
         actions={
           <div className="flex items-center space-x-2">
             <button
-              onClick={fetchReport}
+              onClick={() => { void fetchReport(); }}
               disabled={loading}
               className="flex items-center space-x-1.5 px-3 py-2 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-medium border border-slate-700 transition disabled:opacity-50"
             >
