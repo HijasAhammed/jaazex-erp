@@ -1,4 +1,5 @@
 import { operationalReportPermissions, reportPermissions, reportErrorMessage } from '../../utils/report-permissions';
+import { isReportPayload } from '../../utils/report-payload';
 import React, { useState, useEffect, useCallback } from 'react';
 import { useAuth } from '../../context/AuthContext';
 import { useToast } from '../../context/ToastContext';
@@ -69,7 +70,7 @@ const ReportsContent: React.FC = () => {
           ...(salesStatus !== 'all' ? { status: salesStatus } : {}),
         };
         const res = await ReportService.getSalesReport(params);
-        if (res.success && res.data) {
+        if (res.success && isReportPayload(res.data)) {
           setReportData(res.data);
         } else {
           setError(res.error?.message || 'Failed to load sales report');
@@ -80,7 +81,7 @@ const ReportsContent: React.FC = () => {
           type: purchasingType,
         };
         const res = await ReportService.getPurchasingReport(params);
-        if (res.success && res.data) {
+        if (res.success && isReportPayload(res.data)) {
           setReportData(res.data);
         } else {
           setError(res.error?.message || 'Failed to load purchasing report');
@@ -91,14 +92,14 @@ const ReportsContent: React.FC = () => {
           type: inventoryType,
         };
         const res = await ReportService.getInventoryReport(params);
-        if (res.success && res.data) {
+        if (res.success && isReportPayload(res.data)) {
           setReportData(res.data);
         } else {
           setError(res.error?.message || 'Failed to load inventory report');
         }
       } else if (activeTab === 'tax') {
         const res = await ReportService.getTaxSummaryReport(baseParams);
-        if (res.success && res.data) {
+        if (res.success && isReportPayload(res.data)) {
           setReportData(res.data);
         } else {
           setError(res.error?.message || 'Failed to load tax summary report');
@@ -123,7 +124,7 @@ const ReportsContent: React.FC = () => {
   const handleExportCsv = async () => {
     if (!canRead) return;
     if (activeTab === 'expenses') {
-      showToast('Expenses export unavailable: migration pending execution', 'error');
+      showToast('Expenses report export is not available yet.', 'error');
       return;
     }
 
@@ -267,7 +268,7 @@ const ReportsContent: React.FC = () => {
           }`}
         >
           <Clock className="w-4 h-4" />
-          <span>Expenses (Pending Migration)</span>
+          <span>Expenses (Report Unavailable)</span>
         </button>
         )}
       </div>
@@ -278,11 +279,10 @@ const ReportsContent: React.FC = () => {
           <AlertCircle className="w-5 h-5 text-amber-400 shrink-0 mt-0.5" />
           <div>
             <h4 className="text-sm font-semibold text-amber-200">
-              Expenses Module Schema Not Yet Applied
+              Expense Reports Not Yet Available
             </h4>
             <p className="text-xs text-amber-300/80 mt-1 leading-relaxed">
-              The database migration for expense recording (<code>20261021180000_expense_recording</code>) has not yet been applied to the live database.
-              Operational expense reports are temporarily blocked until database provisioning is executed.
+              Expense reporting is not connected to this screen yet. If your account has access, open the Expenses module to view recorded expenses. No expense report is being generated here.
             </p>
           </div>
         </div>

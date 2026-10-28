@@ -2,6 +2,7 @@ import React from 'react';
 import { NavLink, useLocation } from 'react-router-dom';
 import { usePurchasingAccess } from '../../hooks/usePurchasingAccess';
 import { useAuth } from '../../context/AuthContext';
+import { canNavigateTo } from '../../utils/navigation-permissions';
 import {
   LayoutDashboard,
   Building2,
@@ -56,13 +57,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
   const purchasingAccess = usePurchasingAccess();
 
   const userPerms = Array.isArray(user?.permissions) ? user.permissions : [];
-  const isAdmin = user?.role === 'COMPANY_ADMIN';
-
-  const hasAccess = (permission?: string) => {
-    if (!permission) return true;
-    if (isAdmin) return true;
-    return userPerms.includes(permission);
-  };
+  const hasAccess = (permission?: string) => canNavigateTo(user, permission);
 
   const navSections: NavSection[] = [
     {

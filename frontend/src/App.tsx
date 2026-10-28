@@ -5,6 +5,7 @@ import { AuthProvider, useAuth } from './context/AuthContext';
 import { ToastProvider } from './context/ToastContext';
 import { ProtectedRoute } from './components/ProtectedRoute';
 import { AuthenticatedLayout } from './components/AuthenticatedLayout';
+import { ModuleErrorBoundary } from './components/ui/ModuleErrorBoundary';
 import { PublicLayout } from './components/layout/PublicLayout';
 import { HealthDashboard } from './components/HealthDashboard';
 
@@ -109,7 +110,7 @@ export const AppContent: React.FC = () => {
         <Route path="/purchases/supplier-bills/:id" element={<SupplierBillDetails />} />
         <Route path="/expenses" element={<Expenses />} />
         <Route path="/accounting" element={<Accounting />} />
-        <Route path="/reports" element={<Reports />} />
+        <Route path="/reports" element={<ModuleErrorBoundary moduleName="Reports"><Reports /></ModuleErrorBoundary>} />
         <Route path="/users" element={<UsersPage />} />
         <Route path="/settings" element={<SettingsPage />} />
       </Route>
