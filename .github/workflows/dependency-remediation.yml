@@ -25,6 +25,10 @@ jobs:
       - name: Resolve manifest patches and build lockfile
         run: |
           set -euo pipefail
+          # Trial newer Arborist only in this isolated runner to work around
+          # npm 10.9.9 peer-graph 'edgesOut' failure on Vitest 4.
+          npm install -g npm@11.21.1 --no-fund
+          npm --version
           # Install already traverses the root workspaces. The explicit
           # --workspaces flag can trigger npm Arborist edgesOut errors during
           # semver-major test-runner migration.
@@ -49,6 +53,10 @@ jobs:
       - name: Reinstall from regenerated lockfile and run regression checks
         run: |
           set -euo pipefail
+          # Confirm the candidate lockfile remains compatible with the
+          # project's pinned npm toolchain before committing it.
+          npm install -g npm@10.9.9 --no-fund
+          npm --version
           npm ci --include=dev --no-fund
           npm run prisma:generate -w backend
           npm run build
