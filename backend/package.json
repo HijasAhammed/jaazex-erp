@@ -6,7 +6,7 @@
   "main": "dist/server.js",
   "scripts": {
     "dev": "tsx watch src/server.ts",
-    "build": "tsc && node --test tests/render-client-ip-build.test.cjs tests/billing-safety-build.test.cjs",
+    "build": "tsc && node --test tests/render-client-ip-build.test.cjs tests/billing-safety-build.test.cjs tests/security-audit-build.test.cjs && node ../scripts/security-audit.cjs",
     "start": "node dist/server.js",
     "type-check": "tsc --noEmit",
     "lint": "tsc --noEmit",

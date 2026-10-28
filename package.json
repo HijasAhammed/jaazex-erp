@@ -18,6 +18,7 @@
     "dev:frontend": "npm run dev -w frontend",
     "build": "npm run build -w backend && npm run build -w frontend",
     "build:backend": "npm run build -w backend",
+    "security:audit": "node scripts/security-audit.cjs",
     "build:frontend": "npm run build -w frontend",
     "type-check": "npm run type-check -w backend && npm run type-check -w frontend",
     "type-check:backend": "npm run type-check -w backend",
