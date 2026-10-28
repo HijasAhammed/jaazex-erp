@@ -58,6 +58,35 @@ export class TaxService {
       isRegistered?: boolean;
     }
   ) {
+    const company = await prisma.company.findUnique({ where: { id: companyId } });
+    if (!company) throw AppError.notFound('Company not found', 'COMPANY_NOT_FOUND');
+    const previous = await this.getTaxConfig(companyId);
+
+    if (data.taxRegime && data.taxRegime !== (company.country === 'INDIA' ? 'GST' : 'VAT')) {
+      throw AppError.badRequest('Tax regime cannot be changed across jurisdictions.', 'TAX_JURISDICTION_MISMATCH');
+    }
+    const finalState = data.state !== undefined ? data.state : company.state || previous.state;
+    const finalGstin = data.gstin !== undefined
+      ? data.gstin?.trim().toUpperCase() || null : previous.gstin || company.gstin;
+    const finalActive = data.isRegistered !== undefined
+      ? data.isRegistered : Boolean(previous.isRegistered && finalGstin);
+
+    if (company.country === 'INDIA') {
+      const stateCode = indianGstStateCode(finalState, 'company');
+      if (finalGstin && !TaxEngine.validateGSTIN(finalGstin)) {
+        throw AppError.badRequest('Invalid GSTIN format.', 'INVALID_GSTIN');
+      }
+      if (finalGstin && finalGstin.slice(0, 2) !== stateCode) {
+        throw AppError.badRequest('GSTIN state code must match the company state.', 'GSTIN_STATE_MISMATCH');
+      }
+      if (finalActive && !finalGstin) {
+        throw AppError.badRequest('Enter a GSTIN before enabling GST billing.', 'GSTIN_REQUIRED');
+      }
+      if (finalActive && (data.taxRegistrationType || previous.taxRegistrationType) === 'COMPOSITION') {
+        throw AppError.badRequest('Composition-scheme invoices are not supported yet.', 'GST_COMPOSITION_UNSUPPORTED');
+      }
+    }
+
     if (data.gstin && !TaxEngine.validateGSTIN(data.gstin)) {
       throw AppError.badRequest('Invalid GSTIN format. Expected 15 characters (e.g. 32ABCDE1234F1Z5)', 'INVALID_GSTIN');
     }
@@ -71,25 +100,25 @@ export class TaxService {
       update: {
         ...(data.taxRegime && { taxRegime: data.taxRegime }),
         ...(data.state !== undefined && { state: data.state }),
-        ...(data.gstin !== undefined && { gstin: data.gstin }),
+        ...(company.country === 'INDIA' && { gstin: finalGstin }),
         ...(data.trn !== undefined && { trn: data.trn }),
         ...(data.taxRegistrationType !== undefined && { taxRegistrationType: data.taxRegistrationType }),
         ...(data.taxRegistrationStatus && { taxRegistrationStatus: data.taxRegistrationStatus }),
         ...(data.taxInclusivePricing !== undefined && { taxInclusivePricing: data.taxInclusivePricing }),
         ...(data.defaultTaxCategory !== undefined && { defaultTaxCategory: data.defaultTaxCategory }),
-        ...(data.isRegistered !== undefined && { isRegistered: data.isRegistered }),
+        ...(company.country === 'INDIA' ? { isRegistered: finalActive, taxRegistrationType: finalActive ? 'REGULAR' : 'UNREGISTERED' } : data.isRegistered !== undefined ? { isRegistered: data.isRegistered } : {}),
       },
       create: {
         companyId,
         taxRegime: data.taxRegime || 'GST',
         state: data.state || null,
-        gstin: data.gstin || null,
+        gstin: company.country === 'INDIA' ? finalGstin : null,
         trn: data.trn || null,
-        taxRegistrationType: data.taxRegistrationType || 'REGULAR',
+        taxRegistrationType: company.country === 'INDIA' && !finalActive ? 'UNREGISTERED' : data.taxRegistrationType || 'REGULAR',
         taxRegistrationStatus: data.taxRegistrationStatus || 'ACTIVE',
         taxInclusivePricing: data.taxInclusivePricing || false,
         defaultTaxCategory: data.defaultTaxCategory || 'GST_STANDARD',
-        isRegistered: data.isRegistered !== undefined ? data.isRegistered : true,
+        isRegistered: company.country === 'INDIA' ? finalActive : data.isRegistered !== undefined ? data.isRegistered : true,
       },
     });
 
@@ -98,7 +127,7 @@ export class TaxService {
       where: { id: companyId },
       data: {
         ...(data.state !== undefined && { state: data.state }),
-        ...(data.gstin !== undefined && { gstin: data.gstin }),
+        ...(company.country === 'INDIA' && { gstin: finalGstin }),
         ...(data.trn !== undefined && { trn: data.trn }),
         ...(data.taxRegistrationType !== undefined && { taxRegistrationType: data.taxRegistrationType }),
       },
