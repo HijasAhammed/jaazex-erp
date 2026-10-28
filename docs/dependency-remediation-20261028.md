@@ -59,3 +59,11 @@ critical advisory counts in the candidate lockfile. The next isolated trial
 updates React Router DOM to the patched 7.18.5 release line; this is a major
 version migration and must pass TypeScript, route rendering tests, and later
 manual authenticated route checks before merging. No live Render deployment.
+
+## Additional candidate: Zod 4
+
+A first isolated attempt updates the backend validation library to Zod
+4.6.7, which resolves the remaining known high-severity advisory. It
+must pass TypeScript compilation and request validation tests. If
+validation APIs change or runtime semantics differ, this migration must
+be reviewed separately; do not merge solely because npm audit is clean.
