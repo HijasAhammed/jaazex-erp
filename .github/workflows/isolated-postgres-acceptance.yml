@@ -72,4 +72,4 @@ jobs:
       - name: Apply checked-in migrations ONLY to ephemeral local container
         run: ./node_modules/.bin/prisma migrate deploy --schema=backend/prisma/schema.prisma
       - name: Exercise tenant isolation and transaction rollback on PostgreSQL
-        run: node --test --test-concurrency=1 backend/tests/postgres-tenant-rollback.test.cjs
+        run: node --test --test-concurrency=1 backend/tests/postgres-tenant-rollback.test.cjs backend/tests/http-auth-tenant.test.cjs
