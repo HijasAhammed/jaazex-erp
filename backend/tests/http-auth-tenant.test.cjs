@@ -55,7 +55,7 @@ test('signed-in HTTP requests enforce fresh tenant, entitlement and permission b
  const invoiceB=await prisma.salesInvoice.create({data:{
    companyId:b.id,customerId:customerB.id,createdByUserId:userB.id,invoiceNumber:'HTTP-IB-'+tag,dueDate:new Date('2026-12-31'),
  }});
- for(const code of ['customers','invoices','expenses','reports']){
+ for(const code of ['customers','invoices','expenses','reports','inventory','purchases']){
    const module=await prisma.module.create({data:{code,name:'CI '+code}});
    await prisma.companyModuleOverride.createMany({data:[
      {companyId:a.id,moduleId:module.id,enabled:true,reason:'CI HTTP fixture'},
@@ -129,6 +129,83 @@ test('signed-in HTTP requests enforce fresh tenant, entitlement and permission b
  const noReports=await request(app).get('/api/v1/reports/inventory').set(tokenA);
  assert.equal(noReports.status,403);
  assert.equal(noReports.body.error.code,'INSUFFICIENT_PERMISSION');
+
+
+
+ // Additional signed-in HTTP acceptance: warehouse bin permissions and supplier payment posting.
+ // All records are fictional and live only in the disposable CI database.
+ const warehouseA=await prisma.warehouse.create({data:{
+   companyId:a.id,warehouseCode:'HTTP-WA-'+tag,name:'HTTP Warehouse A',
+ }});
+ const warehouseB=await prisma.warehouse.create({data:{
+   companyId:b.id,warehouseCode:'HTTP-WB-'+tag,name:'HTTP Warehouse B',
+ }});
+ await prisma.warehouseLocation.create({data:{
+   warehouseId:warehouseB.id,code:'B01',name:'Tenant B Private Bin',
+ }});
+ const beforeBBins=await prisma.warehouseLocation.count({where:{warehouseId:warehouseB.id}});
+ const beforePayments=await prisma.supplierPayment.count();
+
+ // Authentication alone is insufficient to read warehouses or perform stock operations.
+ const noWarehouseRead=await request(app).get('/api/v1/warehouses').set(tokenA);
+ assert.equal(noWarehouseRead.status,403);
+ assert.equal(noWarehouseRead.body.error?.code,'INSUFFICIENT_PERMISSION');
+ const noInventoryIssue=await request(app).post('/api/v1/inventory/issue').set(tokenA).send({});
+ assert.equal(noInventoryIssue.status,403);
+ assert.equal(noInventoryIssue.body.error?.code,'INSUFFICIENT_PERMISSION');
+
+ async function grantCiHttpPermission(name,module) {
+   const permission=await prisma.permission.create({data:{name,module}});
+   return prisma.userPermissionGrant.create({data:{
+     companyId:a.id,userId:userA.id,permissionId:permission.id,grantedByUserId:userA.id,
+     reason:'CI-only HTTP authorization boundary',
+   }});
+ }
+ await grantCiHttpPermission('warehouses.read','inventory');
+ const listWarehouses=await request(app).get('/api/v1/warehouses').set(tokenA);
+ assert.equal(listWarehouses.status,200,JSON.stringify(listWarehouses.body));
+ assert.deepEqual(listWarehouses.body.data.map(w=>w.id),[warehouseA.id]);
+ const crossWarehouse=await request(app).get('/api/v1/warehouses/'+warehouseB.id).set(tokenA);
+ assert.equal(crossWarehouse.status,404);
+ const crossBinRead=await request(app).get('/api/v1/warehouses/'+warehouseB.id+'/locations').set(tokenA);
+ assert.equal(crossBinRead.status,404);
+
+ // Adding the create permission must not permit writing another tenant's bins.
+ await grantCiHttpPermission('warehouses.create','inventory');
+ const deniedBinWrite=await request(app).post('/api/v1/warehouses/'+warehouseB.id+'/locations')
+   .set(tokenA).send({code:'A-ATTEMPT',name:'Cross-tenant bin'});
+ assert.equal(deniedBinWrite.status,404,JSON.stringify(deniedBinWrite.body));
+ assert.equal(await prisma.warehouseLocation.count({where:{warehouseId:warehouseB.id}}),beforeBBins);
+ const ownBinWrite=await request(app).post('/api/v1/warehouses/'+warehouseA.id+'/locations')
+   .set(tokenA).send({code:'A01',name:'Tenant A Own Bin'});
+ assert.equal(ownBinWrite.status,201,JSON.stringify(ownBinWrite.body));
+ assert.equal(ownBinWrite.body.data.warehouseId,warehouseA.id);
+ assert.equal(await prisma.warehouseLocation.count({where:{warehouseId:warehouseA.id}}),1);
+
+ // A session's warehouse permission is not a bypass for a disabled inventory module.
+ const inventoryModule=await prisma.module.findUniqueOrThrow({where:{code:'inventory'}});
+ await prisma.companyModuleOverride.update({
+   where:{companyId_moduleId:{companyId:a.id,moduleId:inventoryModule.id}},data:{enabled:false},
+ });
+ const disabledInventory=await request(app).get('/api/v1/warehouses').set(tokenA);
+ assert.equal(disabledInventory.status,403);
+ assert.equal(disabledInventory.body.error?.code,'MODULE_DISABLED');
+ await prisma.companyModuleOverride.update({
+   where:{companyId_moduleId:{companyId:a.id,moduleId:inventoryModule.id}},data:{enabled:true},
+ });
+
+ // Payment recording requires all three distinct permissions, before payload validation.
+ async function assertPaymentPostingDenied() {
+   const response=await request(app).post('/api/v1/supplier-payments').set(tokenA).send({});
+   assert.equal(response.status,403,JSON.stringify(response.body));
+   assert.equal(response.body.error?.code,'INSUFFICIENT_PERMISSION');
+ }
+ await assertPaymentPostingDenied();
+ await grantCiHttpPermission('supplier_payments.read','purchases');
+ await assertPaymentPostingDenied();
+ await grantCiHttpPermission('supplier_payments.create','purchases');
+ await assertPaymentPostingDenied(); // Still missing supplier_invoices.read.
+ assert.equal(await prisma.supplierPayment.count(),beforePayments);
 
  // A validly signed claim with the wrong company may never grant access to a user.
  const mismatched=TokenService.generateAuthTokens(userA.id,b.id,role.name);
