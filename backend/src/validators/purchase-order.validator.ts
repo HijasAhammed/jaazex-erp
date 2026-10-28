@@ -8,11 +8,11 @@ export const createPurchaseOrderLineSchema = z.object({
   productId: z.string().uuid('Invalid product ID'),
   description: z.string().max(500).optional().nullable(),
   quantity: z
-    .number({ required_error: 'Quantity is required' })
+    .number({ error: 'Quantity is required' })
     .positive('Quantity must be positive')
     .max(999999, 'Quantity too large'),
   unitPrice: z
-    .number({ required_error: 'Unit price is required' })
+    .number({ error: 'Unit price is required' })
     .min(0, 'Unit price cannot be negative')
     .max(99999999, 'Unit price too large'),
   // Client-supplied per-line discount only; totals are calculated server-side
