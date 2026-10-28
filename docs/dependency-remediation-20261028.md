@@ -51,3 +51,11 @@ runner from Vitest 3 to the supported Vitest 4.1 release line. This is
 intended to replace vulnerable `tinypool@1.1.1` with a version at least 2.1.2.
 This is a major-version test-tool migration and remains unapproved until
 npm-generated lockfile, compilation, and test results are verified.
+
+## Additional candidate: React Router 7
+
+The Vitest 4 and Vite updates have passed isolated builds and eliminated all
+critical advisory counts in the candidate lockfile. The next isolated trial
+updates React Router DOM to the patched 7.18.5 release line; this is a major
+version migration and must pass TypeScript, route rendering tests, and later
+manual authenticated route checks before merging. No live Render deployment.
