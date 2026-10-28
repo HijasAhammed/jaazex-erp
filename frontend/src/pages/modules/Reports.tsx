@@ -1,6 +1,6 @@
 import { operationalReportPermissions, reportPermissions, reportErrorMessage } from '../../utils/report-permissions';
 import { isReportPayload } from '../../utils/report-payload';
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect, useCallback, useRef } from 'react';
 import { useAuth } from '../../context/AuthContext';
 import { useToast } from '../../context/ToastContext';
 import { PageHeader } from '../../components/ui/PageHeader';
@@ -48,12 +48,22 @@ const ReportsContent: React.FC = () => {
   const [reportData, setReportData] = useState<any>(null);
 
   const canRead = operationalReportPermissions(user, activeTab, purchasingType, inventoryType);
-  const fetchReport = useCallback(async () => {
-    if (!canRead) { setReportData(null); setError('You do not have permission to access this report.'); return; }
-    if (activeTab === 'expenses') return; // Handled separately as pending migration
+  // A response for an old tab/tenant/filter must never overwrite the current report.
+  const requestGeneration = useRef(0);
+  const fetchReport = useCallback(async (signal?: AbortSignal) => {
+    const generation = ++requestGeneration.current;
+    const isCurrent = () => !signal?.aborted && generation === requestGeneration.current;
+
+    if (!canRead || activeTab === 'expenses') {
+      setReportData(null);
+      setLoading(false);
+      setError(!canRead ? 'You do not have permission to access this report.' : null);
+      return;
+    }
 
     setLoading(true);
     setError(null);
+    setReportData(null);
 
     const baseParams: Record<string, unknown> = {
       page,
@@ -64,52 +74,33 @@ const ReportsContent: React.FC = () => {
     };
 
     try {
+      let response;
       if (activeTab === 'sales') {
-        const params = {
-          ...baseParams,
-          ...(salesStatus !== 'all' ? { status: salesStatus } : {}),
-        };
-        const res = await ReportService.getSalesReport(params);
-        if (res.success && isReportPayload(res.data)) {
-          setReportData(res.data);
-        } else {
-          setError(res.error?.message || 'Failed to load sales report');
-        }
+        response = await ReportService.getSalesReport({
+          ...baseParams, ...(salesStatus !== 'all' ? { status: salesStatus } : {}),
+        }, signal);
       } else if (activeTab === 'purchasing') {
-        const params = {
-          ...baseParams,
-          type: purchasingType,
-        };
-        const res = await ReportService.getPurchasingReport(params);
-        if (res.success && isReportPayload(res.data)) {
-          setReportData(res.data);
-        } else {
-          setError(res.error?.message || 'Failed to load purchasing report');
-        }
+        response = await ReportService.getPurchasingReport({
+          ...baseParams, type: purchasingType,
+        }, signal);
       } else if (activeTab === 'inventory') {
-        const params = {
-          ...baseParams,
-          type: inventoryType,
-        };
-        const res = await ReportService.getInventoryReport(params);
-        if (res.success && isReportPayload(res.data)) {
-          setReportData(res.data);
-        } else {
-          setError(res.error?.message || 'Failed to load inventory report');
-        }
+        response = await ReportService.getInventoryReport({
+          ...baseParams, type: inventoryType,
+        }, signal);
       } else if (activeTab === 'tax') {
-        const res = await ReportService.getTaxSummaryReport(baseParams);
-        if (res.success && isReportPayload(res.data)) {
-          setReportData(res.data);
-        } else {
-          setError(res.error?.message || 'Failed to load tax summary report');
-        }
+        response = await ReportService.getTaxSummaryReport(baseParams, signal);
       }
-    } catch (err: any) {
-      const msg = reportErrorMessage(err, 'An error occurred fetching the report');
-      setError(msg);
+      if (!isCurrent()) return;
+
+      if (response?.success && isReportPayload(response.data)) {
+        setReportData(response.data);
+      } else {
+        setError(response?.error?.message || 'Report data is unavailable or incomplete. Refresh the report or check permissions.');
+      }
+    } catch (err: unknown) {
+      if (isCurrent()) setError(reportErrorMessage(err, 'An error occurred fetching the report'));
     } finally {
-      setLoading(false);
+      if (isCurrent()) setLoading(false);
     }
   }, [activeTab, from, to, search, page, salesStatus, purchasingType, inventoryType, canRead]);
 
@@ -118,7 +109,12 @@ const ReportsContent: React.FC = () => {
   }, [activeTab, salesStatus, purchasingType, inventoryType, from, to]);
 
   useEffect(() => {
-    fetchReport();
+    const controller = new AbortController();
+    void fetchReport(controller.signal);
+    return () => {
+      controller.abort();
+      requestGeneration.current += 1;
+    };
   }, [fetchReport]);
 
   const handleExportCsv = async () => {

@@ -19,5 +19,8 @@ describe('beta module safety', () => {
     expect(isReportPayload({ data: {}, summary: {} })).toBe(false);
     expect(isReportPayload({ data: [], summary: null })).toBe(false);
     expect(isReportPayload({ data: [], summary: {} })).toBe(true);
+    expect(isReportPayload({ data: [null], summary: {} })).toBe(false);
+    expect(isReportPayload({ data: [], summary: [] })).toBe(false);
+    expect(isReportPayload({ data: [{ invoiceNumber: 'TEST-001' }], summary: { totalInvoices: 1 } })).toBe(true);
   });
 });

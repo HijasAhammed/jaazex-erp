@@ -25,7 +25,21 @@ function validDate(value: string) {
 export const Expenses: React.FC = () => {
   const { user, company } = useAuth();
   if (!user || !company) return <p role="alert">Sign in to view expenses.</p>;
-  if (user.role !== 'SUPER_ADMIN' && !user.permissions.includes('expenses.read')) return <p role="alert">Access denied: expenses.read is required.</p>;
+  if (user.role !== 'SUPER_ADMIN' && !user.permissions.includes('expenses.read')) {
+    return (
+      <section role="alert" className="max-w-2xl bg-slate-900 rounded-xl border border-amber-700/50 p-6 space-y-3">
+        <h2 className="text-lg font-semibold text-white">Expenses access is not enabled for this account</h2>
+        <p className="text-sm text-slate-300">
+          This account does not currently have the <code>expenses.read</code> permission.
+          The Expenses page cannot override company security permissions.
+        </p>
+        <p className="text-xs text-slate-400">
+          A platform operator must review the Company Admin role mapping or grant access through an authorized
+          tenant-scoped permission process. Your existing expense records have not been changed.
+        </p>
+      </section>
+    );
+  }
   return <CompanyExpenses key={`${company.id}:${user.id}:${user.role}:${user.permissions.join(',')}`} />;
 };
 
