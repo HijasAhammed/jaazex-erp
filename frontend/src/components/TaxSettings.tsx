@@ -6,6 +6,7 @@ import { TaxService } from '../services/tax.service';
 import { CompanyTaxConfig, UpdateTaxConfigInput } from '../types/tax';
 import { ApiResponse } from '../types';
 import { INDIAN_STATES } from '../utils/indian-states';
+import { GstReviewNotice } from './GstReviewNotice';
 
 const textFields = [
   ['state', 'State', 100], ['gstin', 'GSTIN', 20], ['trn', 'TRN', 20],
@@ -124,6 +125,7 @@ const TaxSettingsForm: React.FC<{ companyId: string; country: string }> = ({ com
     {success && <p role="status" className="text-sm text-emerald-400">{success}</p>}
     {!loading && <button type="button" disabled={saving} onClick={() => setAttempt(value => value + 1)} className="text-xs text-blue-400 disabled:opacity-50">Reload tax settings</button>}
     {draft && <>
+      {isIndia && <GstReviewNotice companyId={companyId} reloadKey={`${attempt}:${success}`} />}
       <fieldset disabled={saving || loading} className="grid grid-cols-1 sm:grid-cols-2 gap-4 text-xs disabled:opacity-60">
         <div className="space-y-1 text-slate-400">Country tax system
           <p className={`${inputClass} py-2`}>{isIndia ? 'India — GST' : 'UAE — VAT'}</p>

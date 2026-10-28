@@ -1,9 +1,32 @@
 'use strict';
 
 const { test } = require('node:test');
+const { indianFinancialYear, gstReviewAdvice } = require('../dist/utils/gst-review');
 const assert = require('node:assert/strict');
 const { resolveProductTax } = require('../dist/utils/product-tax-policy');
 const { InvoicePdfGenerator } = require('../dist/utils/invoice-pdf-generator');
+
+test('GST review uses Indian financial-year boundaries, including IST midnight rollover', () => {
+  const before = indianFinancialYear(new Date('2026-03-31T18:29:59Z'));
+  const after = indianFinancialYear(new Date('2026-03-31T18:30:00Z'));
+  assert.equal(before.fiscalYearStart, '2025-04-01');
+  assert.equal(after.fiscalYearStart, '2026-04-01');
+  assert.equal(after.fiscalYearEnd, '2027-03-31');
+});
+test('GST review warns unregistered companies at INR 8 lakh internal checkpoint, not below', () => {
+  const base = { country:'INDIA',registered:false,fiscalYearStart:'2026-04-01',fiscalYearEnd:'2027-03-31' };
+  assert.equal(gstReviewAdvice({...base,recordedNetSales:'799999.99'}).alert,false);
+  assert.equal(gstReviewAdvice({...base,recordedNetSales:'800000'}).alert,true);
+  assert.equal(gstReviewAdvice({...base,registered:true,recordedNetSales:'900000'}).alert,false);
+  assert.equal(gstReviewAdvice({...base,country:'UAE',recordedNetSales:'900000'}).applicable,false);
+});
+test('GST advisory never claims INR 8 lakh is the legal registration threshold', () => {
+  const a = gstReviewAdvice({ country:'INDIA',registered:false,
+    recordedNetSales:'810000.00',fiscalYearStart:'2026-04-01',fiscalYearEnd:'2027-03-31' });
+  assert.match(a.message,/not an official GST registration threshold/i);
+  assert.match(a.message,/outside Jaazex ERP/i);
+  assert.equal(a.recordedNetSales,'810000.00');
+});
 
 const sample = (n = 2, country = 'UAE') => ({
   company: { name: 'Preview Business', country, currency: country === 'UAE' ? 'AED' : 'INR' },

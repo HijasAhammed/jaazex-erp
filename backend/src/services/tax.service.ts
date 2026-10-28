@@ -6,8 +6,49 @@ import { AuditEvents } from '../constants/audit-events';
 import { Decimal } from '@prisma/client/runtime/library';
 import { resolveProductTax } from '../utils/product-tax-policy';
 import { indianGstStateCode } from '../utils/indian-gst-state';
+import { gstReviewAdvice, indianFinancialYear } from '../utils/gst-review';
 
 export class TaxService {
+  /**
+   * Read-only, company-scoped fiscal-year sales signal.
+   * This is NOT statutory PAN-wide aggregate turnover and is not a tax filing.
+   */
+  static async getGstReview(companyId: string) {
+    const company = await prisma.company.findUnique({
+      where: { id: companyId }, select: { country: true, gstin: true },
+    });
+    if (!company) throw AppError.notFound('Company not found', 'COMPANY_NOT_FOUND');
+
+    const period = indianFinancialYear(new Date());
+    if (company.country !== 'INDIA') {
+      return gstReviewAdvice({
+        country: company.country, registered: false, recordedNetSales: 0,
+        fiscalYearStart: period.fiscalYearStart, fiscalYearEnd: period.fiscalYearEnd,
+      });
+    }
+
+    const config = await prisma.companyTaxConfig.findUnique({
+      where: { companyId }, select: { gstin: true, isRegistered: true, taxRegistrationStatus: true },
+    });
+    const registered = config
+      ? Boolean(config.isRegistered && config.taxRegistrationStatus === 'ACTIVE' && (config.gstin || company.gstin))
+      : Boolean(company.gstin);
+    const sum = await prisma.salesInvoice.aggregate({
+      where: {
+        companyId,
+        status: { in: ['FINALIZED', 'PARTIALLY_PAID', 'PAID'] },
+        invoiceDate: { gte: period.startAt, lt: period.endExclusive },
+      },
+      _sum: { totalAmount: true, totalTax: true },
+    });
+    const netSales = (sum._sum.totalAmount || new Decimal(0))
+      .minus(sum._sum.totalTax || new Decimal(0));
+    return gstReviewAdvice({
+      country: company.country, registered, recordedNetSales: netSales,
+      fiscalYearStart: period.fiscalYearStart, fiscalYearEnd: period.fiscalYearEnd,
+    });
+  }
+
   /**
    * Get or initialize Company Tax Configuration
    */

@@ -1,3 +1,14 @@
+export interface GstReview {
+  applicable: boolean;
+  alert: boolean;
+  isRegistered: boolean;
+  recordedNetSales: string;
+  checkpoint: string;
+  fiscalYearStart: string;
+  fiscalYearEnd: string;
+  message: string;
+}
+
 export type TaxRegime = 'GST' | 'VAT' | 'NONE';
 
 export type TaxTreatment =

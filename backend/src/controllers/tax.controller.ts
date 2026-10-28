@@ -7,6 +7,15 @@ import {
 } from '../validators/tax.validator';
 import { ResponseFormatter } from '../utils/api-response';
 
+export const getGstReview = async (req: Request, res: Response, next: NextFunction): Promise<void> => {
+  try {
+    const review = await TaxService.getGstReview(req.company!.id);
+    ResponseFormatter.success(res, review, 'GST registration review advisory', 200);
+  } catch (error) {
+    next(error);
+  }
+};
+
 export const getTaxConfig = async (req: Request, res: Response, next: NextFunction): Promise<void> => {
   try {
     const config = await TaxService.getTaxConfig(req.company!.id);

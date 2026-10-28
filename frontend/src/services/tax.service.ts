@@ -1,8 +1,13 @@
 import { apiClient } from './api';
 import { ApiResponse } from '../types';
-import { CompanyTaxConfig, TaxCalculationResult, UpdateTaxConfigInput } from '../types/tax';
+import { CompanyTaxConfig, GstReview, TaxCalculationResult, UpdateTaxConfigInput } from '../types/tax';
 
 export class TaxService {
+  static async getGstReview(signal?: AbortSignal) {
+    const res = await apiClient.get<ApiResponse<GstReview>>('/tax/gst-review', { signal });
+    return res.data;
+  }
+
   static async getTaxConfig(signal?: AbortSignal) {
     const res = await apiClient.get<ApiResponse<CompanyTaxConfig>>('/tax/config', { signal });
     return res.data;
