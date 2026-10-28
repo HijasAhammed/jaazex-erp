@@ -42,3 +42,12 @@ range was intentionally raised before regenerating the lockfile.
 6. No automatic production or paid-service deployment.
 
 Production beta remains NOT APPROVED.
+
+## Additional candidate: Vitest 4
+
+The first isolated run updated Vite and other compatible packages and passed all
+39 backend and 5 frontend tests. The next candidate raises the backend test
+runner from Vitest 3 to the supported Vitest 4.1 release line. This is
+intended to replace vulnerable `tinypool@1.1.1` with a version at least 2.1.2.
+This is a major-version test-tool migration and remains unapproved until
+npm-generated lockfile, compilation, and test results are verified.
