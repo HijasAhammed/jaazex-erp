@@ -57,7 +57,7 @@ export const Invoices: React.FC = () => {
   const [quickAddError, setQuickAddError] = useState('');
   const [quickCustomer, setQuickCustomer] = useState({
     name: '', country: company?.country === 'UAE' ? 'UAE' : 'INDIA',
-    state: '', phone: '', email: '', city: '', billingAddress: '', taxRegistrationNumber: '',
+    state: company?.country === 'INDIA' ? company?.state || '' : '', phone: '', email: '', city: '', billingAddress: '', taxRegistrationNumber: '',
   });
   const canCreateCustomer = !!user?.permissions?.includes('customers.create');
   const [paymentModalInvoice, setPaymentModalInvoice] = useState<SalesInvoice | null>(null);
@@ -137,7 +137,7 @@ export const Invoices: React.FC = () => {
       setCustomers(prev => [...prev.filter(customer => customer.id !== created.id), created]);
       setSelectedCustomerId(created.id);
       setQuickAddOpen(false);
-      setQuickCustomer({ name: '', country: company?.country === 'UAE' ? 'UAE' : 'INDIA', state: '',
+      setQuickCustomer({ name: '', country: company?.country === 'UAE' ? 'UAE' : 'INDIA', state: company?.country === 'INDIA' ? company?.state || '' : '',
         phone: '', email: '', city: '', billingAddress: '', taxRegistrationNumber: '' });
       showToast(`Customer "${created.name}" created and selected. Continue your invoice.`, 'success');
     } catch (err: any) {
@@ -573,6 +573,7 @@ export const Invoices: React.FC = () => {
               {quickAddOpen && canCreateCustomer && (
                 <section aria-label="Add customer without leaving invoice" className="border border-blue-500/30 bg-slate-950 rounded-lg p-4 space-y-3">
                   <h4 className="text-sm font-semibold text-white">New customer</h4>
+                  {company?.country === 'INDIA' && company?.state && <p className="text-xs text-blue-300">Local shop default: {company.state}. Change the state if the actual place of supply is elsewhere.</p>}
                   <p className="text-xs text-slate-400">Save this customer here; your invoice items and notes will stay unchanged.</p>
                   {quickAddError && <p role="alert" className="text-xs text-rose-300">{quickAddError}</p>}
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
@@ -581,7 +582,7 @@ export const Invoices: React.FC = () => {
                         className="mt-1 w-full p-2 bg-slate-900 border border-slate-700 rounded text-white" placeholder="Customer or business name" />
                     </label>
                     <label className="text-xs text-slate-300">Customer country *
-                      <select value={quickCustomer.country} onChange={e => setQuickCustomer({...quickCustomer,country:e.target.value,state:''})}
+                      <select value={quickCustomer.country} onChange={e => setQuickCustomer({...quickCustomer,country:e.target.value,state:e.target.value === 'INDIA' ? company?.state || '' : ''})}
                         className="mt-1 w-full p-2 bg-slate-900 border border-slate-700 rounded text-white">
                         <option value="INDIA">India</option><option value="UAE">UAE</option>
                       </select>

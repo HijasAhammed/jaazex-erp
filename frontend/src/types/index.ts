@@ -38,6 +38,7 @@ export interface AuthCompany {
   companyCode: string;
   name: string;
   country: 'INDIA' | 'UAE' | string;
+  state?: string | null;
   currency: string;
   status: string;
 }

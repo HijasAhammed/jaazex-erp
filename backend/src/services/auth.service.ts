@@ -19,6 +19,7 @@ export interface RegisterResult {
     name: string;
     country: string;
     currency: string;
+    state?: string | null;
   };
   user: {
     id: string;
@@ -46,6 +47,7 @@ export interface LoginResult {
     name: string;
     country: string;
     currency: string;
+    state?: string | null;
   };
   tokens: AuthTokens;
 }
@@ -217,6 +219,7 @@ export class AuthService {
           name: company.name,
           country: company.country,
           currency: company.currency,
+          state: company.state,
         },
         user: {
           id: user.id,
@@ -357,6 +360,7 @@ export class AuthService {
         name: user.company.name,
         country: user.company.country,
         currency: user.company.currency,
+        state: user.company.state,
       },
       tokens,
     };
@@ -549,6 +553,7 @@ export class AuthService {
         name: user.company.name,
         country: user.company.country,
         currency: user.company.currency,
+        state: user.company.state,
         status: user.company.status,
       },
     };
