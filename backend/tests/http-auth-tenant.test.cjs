@@ -55,7 +55,7 @@ test('signed-in HTTP requests enforce fresh tenant, entitlement and permission b
  const invoiceB=await prisma.salesInvoice.create({data:{
    companyId:b.id,customerId:customerB.id,createdByUserId:userB.id,invoiceNumber:'HTTP-IB-'+tag,dueDate:new Date('2026-12-31'),
  }});
- for(const code of ['customers','invoices','expenses','reports','inventory','purchases']){
+ for(const code of ['customers','invoices','expenses','reports','inventory','purchases','accounts']){
    const module=await prisma.module.create({data:{code,name:'CI '+code}});
    await prisma.companyModuleOverride.createMany({data:[
      {companyId:a.id,moduleId:module.id,enabled:true,reason:'CI HTTP fixture'},
@@ -206,6 +206,44 @@ test('signed-in HTTP requests enforce fresh tenant, entitlement and permission b
  await grantCiHttpPermission('supplier_payments.create','purchases');
  await assertPaymentPostingDenied(); // Still missing supplier_invoices.read.
  assert.equal(await prisma.supplierPayment.count(),beforePayments);
+
+
+
+ // CI-only accounts subscription boundary. A user grant does not bypass a disabled module.
+ const noAccountingPermission=await request(app).get('/api/v1/accounting/accounts').set(tokenA);
+ assert.equal(noAccountingPermission.status,403);
+ assert.equal(noAccountingPermission.body.error?.code,'INSUFFICIENT_PERMISSION');
+ await grantCiHttpPermission('accounting.read','accounting');
+ const allowedAccounts=await request(app).get('/api/v1/accounting/accounts').set(tokenA);
+ assert.equal(allowedAccounts.status,200,JSON.stringify(allowedAccounts.body));
+ assert.deepEqual(allowedAccounts.body.data,[]);
+ const accountDeniedB=await request(app).get('/api/v1/accounting/accounts').set(tokenB);
+ assert.equal(accountDeniedB.status,403);
+ assert.equal(accountDeniedB.body.error?.code,'INSUFFICIENT_PERMISSION');
+
+ const accountsModule=await prisma.module.findUniqueOrThrow({where:{code:'accounts'}});
+ await prisma.companyModuleOverride.update({
+   where:{companyId_moduleId:{companyId:a.id,moduleId:accountsModule.id}},data:{enabled:false},
+ });
+ const accountDisabled=await request(app).get('/api/v1/accounting/accounts').set(tokenA);
+ assert.equal(accountDisabled.status,403);
+ assert.equal(accountDisabled.body.error?.code,'MODULE_DISABLED');
+ // The accounting entitlement also guards financial posting and finance reports.
+ const postingDisabled=await request(app).post('/api/v1/accounting/post/supplier-bills/'+invoiceA.id)
+   .set(tokenA).send({});
+ assert.equal(postingDisabled.status,403);
+ assert.equal(postingDisabled.body.error?.code,'MODULE_DISABLED');
+ const reportDisabled=await request(app).get('/api/v1/accounting/reports/trial-balance').set(tokenA);
+ assert.equal(reportDisabled.status,403);
+ assert.equal(reportDisabled.body.error?.code,'MODULE_DISABLED');
+ await prisma.companyModuleOverride.update({
+   where:{companyId_moduleId:{companyId:a.id,moduleId:accountsModule.id}},data:{enabled:true},
+ });
+ const postingNoPermission=await request(app).post('/api/v1/accounting/post/supplier-bills/'+invoiceA.id)
+   .set(tokenA).send({});
+ assert.equal(postingNoPermission.status,403);
+ assert.equal(postingNoPermission.body.error?.code,'INSUFFICIENT_PERMISSION');
+ assert.equal(await prisma.journalEntry.count(),0,'Authorization denials cannot post journals');
 
  // A validly signed claim with the wrong company may never grant access to a user.
  const mismatched=TokenService.generateAuthTokens(userA.id,b.id,role.name);

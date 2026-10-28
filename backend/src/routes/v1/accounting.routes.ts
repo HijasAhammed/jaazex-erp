@@ -15,6 +15,8 @@ const router = Router();
 // Apply base tenant isolation and authentication
 router.use(requireAuth);
 router.use(requireTenantAccess);
+// Accounting is an Enterprise entitlement; permissions alone never bypass it.
+router.use(requireModule('accounts'));
 
 // ==========================================
 // Chart of Accounts Routes

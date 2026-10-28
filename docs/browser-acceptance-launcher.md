@@ -35,6 +35,43 @@ The isolated GitHub Actions workflow runs these refusal tests before its
 own unrelated disposable CI database migrations; it does not authorize
 the safeguarded local browser environment.
 
+## 18-migration accounting and fixture review (2026-10-29)
+
+This is a source review, **not** sign-off to re-pin the migration list or
+run Stage 2. The checked-in database migrations have run successfully only
+in disposable CI tests; the protected local browser acceptance launcher
+still pins 13 and must refuse current checkouts.
+
+| New migration | Browser compatibility findings | Remaining evidence |
+| --- | --- | --- |
+| `20261021180000_expense_recording` | Adds expense categories/expenses with tenant-composite foreign keys and request-id uniqueness. Current three fixtures create no expenses. | Explicit Expenses entitlement and per-user grant scenario, expense audit + idempotency, and financial-policy decision; expense ledger posting remains blocked. |
+| `20261021200000_quotations_management` | Adds quotes/lines; existing fixtures have suppliers but **no customers or sales quotations**. | Add disposable customers, quotation conversion tests and cross-tenant read/write denial without changing PO/GRN baseline. |
+| `20261021220000_accounting_general_ledger` | Adds accounts, journal entries and lines. Existing snapshot verifies AP payments but **does not reconcile journal debit/credit or ledger source identity**. | Capture GL baseline; check journals balance, owner, currency, source and audit exactly once, including failed writes. |
+| `20261021230000_accounting_periods_and_sales_posting` | Adds accounting periods, company account mappings and source uniqueness. No accounting periods or account mappings are prepared by current fixture. | Controlled per-tenant open periods, mapped accounts, cross-tenant account rejection and idempotent source posting tests. |
+| `20261021235000_supplier_finance_and_expense_posting` | Adds AP, input-tax and inventory-clearing mappings, and expense category/account mapping. Existing India/UAE supplier bill fixtures are both **taxed**. | Taxed supplier-bill GL posting intentionally fails with `INPUT_TAX_ELIGIBILITY_POLICY_UNAPPROVED`; do not treat it as an accepted GL posting scenario. Supplier payments need separate mapping and posted-entry checks. |
+
+**Access review:** The accounting API previously checked `accounting.*`
+permissions but not the subscription module `accounts`. The candidate
+branch now adds `requireModule('accounts')` to every accounting route,
+including financial reports; a dedicated signed-in disposable HTTP
+regression checks that a disabled module blocks accounts, posting and
+reports. This source change is **not deployed**.
+
+**Fixture and reconciliation gaps:** The three existing fixtures cover
+registered India GST, UAE VAT and a restricted registered India user.
+They do not cover an India **unregistered** company, real sales billing
+and Reports navigation, a browser refresh cycle, or an approved GL
+posting flow. The current signed checkpoint's immutable baseline covers
+stock, PO/GRN, roles and grants but not Expenses, Quotes, Accounts,
+Journals, Periods or Mapping tables. Extend isolated expected-data
+and accounting reconciliation contracts before any new launcher pin.
+Avoid falsely treating a successful generic `verify` as proof of
+GL balances or cross-tenant financial isolation.
+
+**Gate:** No migration checksum edits, no change to `MIGRATIONS`,
+no local browser startup, no new administrator credentials, and no
+hosted database changes are authorized by this review.
+
 ## Commands (only after separate Stage 2 authorization)
 
 Run from `D:\JAAZEX TECHNOLOGIES\Jaazex ERP\Code`. The operator must first provide
