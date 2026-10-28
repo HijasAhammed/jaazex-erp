@@ -7,6 +7,26 @@ const { resolveProductTax } = require('../dist/utils/product-tax-policy');
 const { InvoicePdfGenerator } = require('../dist/utils/invoice-pdf-generator');
 const { parseGrantArguments } = require('../scripts/provision-user-grants.cjs');
 
+const { requiresInvoiceTaxRecalculation } = require('../dist/utils/draft-invoice-update-policy');
+
+test('draft metadata changes preserve saved tax and line snapshots', () => {
+  for (const input of [
+    {}, { notes: 'Updated note' }, { dueDate: new Date('2026-12-31') },
+    { warehouseId: null }, { notes: null, dueDate: new Date('2026-12-31'), warehouseId: null },
+  ]) {
+    assert.equal(requiresInvoiceTaxRecalculation(input), false);
+  }
+});
+test('draft customer or line edits trigger full tax-and-line recalculation', () => {
+  for (const input of [
+    { customerId: '00000000-0000-4000-8000-000000000001' },
+    { lines: [{ productId: 'p1' }] },
+    { customerId: '00000000-0000-4000-8000-000000000001', lines: [{ productId: 'p1' }], notes: 'x' },
+  ]) {
+    assert.equal(requiresInvoiceTaxRecalculation(input), true);
+  }
+});
+
 test('Expenses grants require explicit authorization and specific tenant/user targeting', () => {
   const argv = [
     '--authorize-user-grants',

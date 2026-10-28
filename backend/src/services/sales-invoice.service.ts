@@ -7,6 +7,7 @@ import { AppError } from '../utils/app-error';
 import { Decimal } from '@prisma/client/runtime/library';
 import type { CreateSalesInvoiceInput, UpdateSalesInvoiceInput } from '../validators/sales.validator';
 import { TaxService } from './tax.service';
+import { requiresInvoiceTaxRecalculation } from '../utils/draft-invoice-update-policy';
 
 export class SalesInvoiceService {
   /**
@@ -319,22 +320,25 @@ export class SalesInvoiceService {
       throw AppError.badRequest('Only DRAFT invoices can be updated', 'INVOICE_NOT_EDITABLE');
     }
 
-    // Warehouse-only edits must not recalculate tax or replace persisted lines.
-    if (input.warehouseId !== undefined && Object.keys(input).every(key => key === 'warehouseId')) {
+    // Metadata-only edits retain the original tax, line and issuer snapshots.
+    // Recalculating here would corrupt the header/line agreement after tax config changes.
+    if (!requiresInvoiceTaxRecalculation(input)) {
+      if (input.warehouseId !== undefined) await this.validateWarehouse(companyId, input.warehouseId);
       return prisma.$transaction(async tx => {
-        if (input.warehouseId) {
-          const warehouse = await tx.warehouse.findFirst({
-            where: { id: input.warehouseId, companyId, isActive: true },
-          });
-          if (!warehouse) throw AppError.notFound('Warehouse not found or inactive', 'WAREHOUSE_NOT_FOUND');
-        }
         const result = await tx.salesInvoice.updateMany({
-          where: { id, companyId, status: 'DRAFT' },
-          data: { warehouseId: input.warehouseId },
+          where: { id, companyId, status: 'DRAFT', updatedAt: existing.updatedAt },
+          data: {
+            ...(input.dueDate !== undefined && { dueDate: input.dueDate }),
+            ...(input.warehouseId !== undefined && { warehouseId: input.warehouseId }),
+            ...(input.notes !== undefined && { notes: input.notes }),
+            updatedAt: new Date(),
+          },
         });
-        if (result.count !== 1) throw AppError.badRequest('Only DRAFT invoices can be updated', 'INVOICE_NOT_EDITABLE');
+        if (result.count !== 1) {
+          throw AppError.conflict('Draft invoice changed; reload before updating', 'INVOICE_CHANGED');
+        }
         await AuditService.log({ companyId, userId, event: AuditEvents.SALES_INVOICE_UPDATED,
-          details: { invoiceId: id, warehouseId: input.warehouseId, action: 'WAREHOUSE_ASSIGNED' } }, tx);
+          details: { invoiceId: id, invoiceNumber: existing.invoiceNumber, action: 'METADATA_UPDATED' } }, tx);
         return tx.salesInvoice.findFirstOrThrow({ where: { id, companyId }, include: {
           customer: { select: { id: true, name: true } },
           warehouse: { select: { id: true, name: true, warehouseCode: true } },
@@ -366,10 +370,21 @@ export class SalesInvoiceService {
       lines: linesToUse,
     });
 
+    // The full line snapshot must be replaced whenever customer or products change.
+    // Guard against a concurrent edit/finalization before deleting any saved lines.
+    if (taxRes.lines.length !== linesToUse.length) {
+      throw AppError.internal('Tax calculation returned an inconsistent line count', 'INVOICE_TAX_LINE_MISMATCH');
+    }
+
     return prisma.$transaction(async (tx) => {
-      if (input.lines) {
-        await tx.salesInvoiceLine.deleteMany({ where: { salesInvoiceId: id } });
+      const locked = await tx.salesInvoice.updateMany({
+        where: { id, companyId, status: 'DRAFT', updatedAt: existing.updatedAt },
+        data: { updatedAt: new Date() },
+      });
+      if (locked.count !== 1) {
+        throw AppError.conflict('Draft invoice changed; reload before updating', 'INVOICE_CHANGED');
       }
+      await tx.salesInvoiceLine.deleteMany({ where: { salesInvoiceId: id } });
 
       const invoice = await tx.salesInvoice.update({
         where: { id },
@@ -395,9 +410,8 @@ export class SalesInvoiceService {
           customerTrn: taxRes.customerTrn,
           totalAmount: taxRes.totalAmount,
           balanceAmount: taxRes.totalAmount,
-          ...(input.lines && {
-            lines: {
-              create: input.lines.map((line, i) => {
+          lines: {
+              create: linesToUse.map((line, i) => {
                 const calc = taxRes.lines[i];
                 return {
                   productId: line.productId,
@@ -422,7 +436,6 @@ export class SalesInvoiceService {
                 };
               }),
             },
-          }),
         },
         include: {
           customer: { select: { id: true, name: true } },
@@ -434,8 +447,8 @@ export class SalesInvoiceService {
         companyId,
         userId,
         event: AuditEvents.SALES_INVOICE_UPDATED,
-        details: { invoiceId: id, invoiceNumber: existing.invoiceNumber },
-      });
+        details: { invoiceId: id, invoiceNumber: existing.invoiceNumber, action: 'TAX_AND_LINES_RECALCULATED' },
+      }, tx);
 
       return invoice;
     });
