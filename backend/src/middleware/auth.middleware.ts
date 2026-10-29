@@ -138,14 +138,17 @@ export function requireTenantAccess(
     return next(AppError.unauthorized('Authentication required.', 'UNAUTHORIZED'));
   }
 
-  // Check potential tenant ID tampering locations in the request
-  const requestedCompanyId =
-    req.params.companyId ||
-    (req.query.companyId as string) ||
-    (req.body && req.body.companyId) ||
-    (req.headers['x-company-id'] as string);
+  // Check *all* supplied tenant selectors, not only the first truthy one.
+  // A matching query ID must never mask a conflicting header or request body.
+  // Reject multi-valued/non-string selectors rather than choosing one arbitrarily.
+  const requestedCompanyIds: unknown[] = [
+    req.params.companyId,
+    req.query.companyId,
+    req.body?.companyId,
+    req.headers['x-company-id'],
+  ];
 
-  if (requestedCompanyId && requestedCompanyId !== req.company.id) {
+  if (requestedCompanyIds.some((value) => value !== undefined && value !== req.company!.id)) {
     return next(
       AppError.forbidden(
         'Cross-tenant access violation: You are not authorized to access data for another company.',

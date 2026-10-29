@@ -114,6 +114,17 @@ test('signed-in HTTP requests enforce fresh tenant, entitlement and permission b
  assert.equal(forcedTenant.body.error.code,'TENANT_ISOLATION_VIOLATION');
  const forcedHeader=await request(app).get('/api/v1/customers').set({...tokenA,'x-company-id':b.id});
  assert.equal(forcedHeader.status,403);
+ // A matching first selector must not hide another supplied tenant identity.
+ const maskedHeader=await request(app).get('/api/v1/invoices')
+   .query({companyId:a.id}).set({...tokenA,'x-company-id':b.id});
+ assert.equal(maskedHeader.status,403);
+ assert.equal(maskedHeader.body.error?.code,'TENANT_ISOLATION_VIOLATION');
+ const repeatedTenant=await request(app).get('/api/v1/invoices?companyId='+a.id+'&companyId='+b.id).set(tokenA);
+ assert.equal(repeatedTenant.status,403);
+ assert.equal(repeatedTenant.body.error?.code,'TENANT_ISOLATION_VIOLATION');
+ const matchingSelectors=await request(app).get('/api/v1/invoices')
+   .query({companyId:a.id}).set({...tokenA,'x-company-id':a.id});
+ assert.equal(matchingSelectors.status,200,JSON.stringify(matchingSelectors.body));
  const denyCrossCancel=await request(app).post('/api/v1/invoices/'+invoiceB.id+'/cancel').set(tokenA).send({});
  assert.equal(denyCrossCancel.status,404);
  assert.equal((await prisma.salesInvoice.findUniqueOrThrow({where:{id:invoiceB.id}})).status,'DRAFT');
