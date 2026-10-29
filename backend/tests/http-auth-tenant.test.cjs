@@ -245,6 +245,58 @@ test('signed-in HTTP requests enforce fresh tenant, entitlement and permission b
  assert.equal(postingNoPermission.body.error?.code,'INSUFFICIENT_PERMISSION');
  assert.equal(await prisma.journalEntry.count(),0,'Authorization denials cannot post journals');
 
+ // CI-only India unregistered GST fixture (NOT the protected browser fourth fixture).
+ // Production-like signed HTTP route tests run on the pinned disposable CI database.
+ const noGst=await prisma.companyTaxConfig.create({data:{
+   companyId:a.id,taxRegime:'GST',state:'Kerala',gstin:null,isRegistered:false,
+   taxRegistrationType:'UNREGISTERED',taxRegistrationStatus:'INACTIVE',
+ }});
+ assert.equal(noGst.gstin,null);
+ const taxCat=await prisma.productCategory.create({data:{
+   companyId:a.id,code:'HTTP-TAX-'+tag,name:'Synthetic GST category',
+ }});
+ const taxUnit=await prisma.unitOfMeasure.create({data:{
+   companyId:a.id,code:'PCS-'+tag,name:'Synthetic unit',symbol:'pcs',
+ }});
+ const taxProduct=await prisma.product.create({data:{
+   companyId:a.id,sku:'HTTP-TAX-'+tag,name:'Synthetic 18% standard tax goods',
+   categoryId:taxCat.id,unitId:taxUnit.id,currency:'INR',
+   productType:'GOODS',taxCategory:'GST_STANDARD',defaultTaxRate:18,
+ }});
+ const taxInput={customerId:customerA.id,lines:[{productId:taxProduct.id,quantity:2,unitPrice:100}]};
+ const unregisteredTax=await request(app).post('/api/v1/tax/calculate').set(tokenA).send(taxInput);
+ assert.equal(unregisteredTax.status,200,JSON.stringify(unregisteredTax.body));
+ assert.equal(unregisteredTax.body.data.taxRegime,'NONE');
+ assert.equal(unregisteredTax.body.data.taxTreatment,'UNREGISTERED');
+ assert.equal(unregisteredTax.body.data.sellerGstin,null);
+ for(const field of ['totalTax','cgstTotal','sgstTotal','igstTotal','vatTotal']){
+   assert.equal(Number(unregisteredTax.body.data[field]),0,field+' must remain untaxed');
+ }
+ assert.equal(Number(unregisteredTax.body.data.totalAmount),200);
+
+ // Server-authoritative invoice creation must preserve zero tax despite the
+ // product's 18% GST metadata; otherwise the API preview would be misleading.
+ await grantCiHttpPermission('invoices.create','invoices');
+ const noGstInvoice=await request(app).post('/api/v1/invoices').set(tokenA).send({
+   ...taxInput,dueDate:'2026-12-31T00:00:00.000Z',
+ });
+ assert.equal(noGstInvoice.status,201,JSON.stringify(noGstInvoice.body));
+ assert.equal(noGstInvoice.body.data.companyId,a.id);
+ assert.equal(noGstInvoice.body.data.taxRegime,'NONE');
+ assert.equal(noGstInvoice.body.data.taxTreatment,'UNREGISTERED');
+ assert.equal(noGstInvoice.body.data.sellerGstin,null);
+ assert.equal(Number(noGstInvoice.body.data.totalTax),0);
+ assert.equal(Number(noGstInvoice.body.data.totalAmount),200);
+ const persistedUnregistered=await prisma.salesInvoice.findUniqueOrThrow({where:{id:noGstInvoice.body.data.id}});
+ assert.equal(persistedUnregistered.companyId,a.id);
+ assert.equal(persistedUnregistered.status,'DRAFT');
+ assert.equal(persistedUnregistered.taxRegime,'NONE');
+ assert.equal(persistedUnregistered.sellerGstin,null);
+ assert.equal(Number(persistedUnregistered.totalTax),0);
+ assert.equal(Number(persistedUnregistered.totalAmount),200);
+ assert.equal(await prisma.salesInvoice.count({where:{companyId:b.id}}),1,
+   'Unregistered India invoice cannot mutate the UAE/second-tenant baseline');
+
  // A validly signed claim with the wrong company may never grant access to a user.
  const mismatched=TokenService.generateAuthTokens(userA.id,b.id,role.name);
  const forgedClaim=await request(app).get('/api/v1/auth/me').set('Authorization','Bearer '+mismatched.tokens.accessToken);

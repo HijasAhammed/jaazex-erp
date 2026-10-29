@@ -112,6 +112,31 @@ wire the contract into the protected read-only snapshot; add the actual
 disposable fourth fixture and verify account periods/mappings, expense
 posting policy and real-browser transaction evidence.
 
+## CI-only signed-in unregistered India verification
+
+A dedicated scenario in `backend/tests/http-auth-tenant.test.cjs`
+extends the existing **disposable GitHub Actions PostgreSQL** acceptance
+test (localhost:55432 only, `jaazex_erp_test_ci_acceptance`).
+It sets the test company's India tax config to
+`isRegistered=false`, `taxRegistrationType=UNREGISTERED`,
+`taxRegistrationStatus=INACTIVE` and `gstin=null`, then exercises
+real signed-in `POST /api/v1/tax/calculate` and
+`POST /api/v1/invoices` requests with a product whose metadata
+has the ordinary 18% GST rate.
+
+Expected invariant: the tax preview and persisted draft invoice use
+`taxRegime=NONE`, `taxTreatment=UNREGISTERED`, no seller GSTIN,
+zero GST components and INR 200.00 due on two INR 100.00 units.
+A separate tenant's existing invoice count must not change.
+These are **software behavior assertions, not a legal determination of
+GST-registration eligibility**.
+
+This independent CI test **does not create or authorize the fourth
+protected browser fixture**, run the browser process, approve migration
+repins or connect to local/hosted databases. Actual unregistered-company
+browser setup, UI tax display, invoicing/PDF and billing-policy review
+remain outstanding.
+
 ## Commands (only after separate Stage 2 authorization)
 
 Run from `D:\JAAZEX TECHNOLOGIES\Jaazex ERP\Code`. The operator must first provide
