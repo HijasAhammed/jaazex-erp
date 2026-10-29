@@ -1,0 +1,210 @@
+# Proposed additive tenant-ownership constraints (source design only)
+
+**Status: DESIGN / REVIEW — UNAPPROVED, NOT EXECUTABLE, NOT A MIGRATION.**
+Reviewed against GitHub draft `security/dependency-remediation-20261028`
+at `c751624` (2026-10-29). This file is an engineering specification,
+not a ready-to-run SQL script and not an approval to apply schema changes.
+
+**Hard stop:** the protected browser launcher currently pins **13** checked
+migrations while the repository contains **18**. Retain
+`UNEXPECTED_LOCAL_MIGRATION`; do not change the pin, its hashes, migration
+history, test fixture initializer, checkpoint, protected credentials, hosted
+database, Render service, or PR merge state. All operations described below
+need separate review and authorization.
+
+## Why an additive migration is needed
+
+Single-column FKs guarantee the *existence* of a referenced ID, but not
+that its record belongs to the **same company** as the referring record.
+The API and services already validate tenant scope in several paths, and
+the isolated CI checks pass; that is not the same as a database-enforced
+ownership invariant on every write path. No confirmed cross-tenant API
+exploit is asserted here.
+
+A future migration must retain existing historical migrations unchanged
+and add **composite** relations of the form
+`FOREIGN KEY ("foreignId", "companyId") REFERENCES "parent"("id", "companyId")`.
+PostgreSQL requires a matching unique/primary referenced key for this.
+The present single-column PK `id` alone is **not** a composite referenced
+key. Ensure the application's Prisma relationship definitions agree with
+the resulting schema, and review any existing single-column FK for
+redundancy and delete semantics rather than dropping it blindly.
+
+## Scope and exact relationship inventory
+
+| Referring table | Current columns / FK target | Proposed database ownership rule |
+| --- | --- | --- |
+| `quotations` | `customerId` → `customers.id` | `(customerId, companyId)` → `customers(id, companyId)` |
+| `quotations` | `createdByUserId` → `users.id` | `(createdByUserId, companyId)` → `users(id, companyId)` |
+| `quotations` | nullable `convertedSalesOrderId` → `sales_orders.id` | `(convertedSalesOrderId, companyId)` → `sales_orders(id, companyId)` |
+| `quotation_lines` | `quotationId`, `productId`, **no companyId** | Add `companyId`; composite FKs to both `quotations(id, companyId)` and `products(id, companyId)` |
+| `accounts` | nullable self-parent `parentId` → `accounts.id` | `(parentId, companyId)` → `accounts(id, companyId)` |
+| `journal_entries` | `createdById`, nullable `postedById` → `users.id` | Both reference `users(id, companyId)` |
+| `journal_lines` | `journalEntryId`, `accountId`, **no companyId** | Add `companyId`; composite FKs to both `journal_entries(id, companyId)` and `accounts(id, companyId)` |
+| `accounting_periods` | nullable `closedById` → `users.id` | `(closedById, companyId)` → `users(id, companyId)` |
+| `company_account_mappings` | `accountsReceivableId`, `salesRevenueId`, `outputTaxLiabilityId`, `defaultBankAccountId`, nullable `accountsPayableId`, `inputTaxCreditId`, `inventoryClearingAccountId` → `accounts.id` | Each of these **seven** account references must be constrained jointly with mapping `companyId` |
+| `expense_category_account_mappings` | `categoryId` → `expense_categories.id`; `expenseAccountId` → `accounts.id` | Constrain both with mapping `companyId` |
+
+The **expense recording** migration already uses tenant-composite FKs
+for expense category, optional supplier and creator. Preserve these
+existing safeguards. The `users(id, companyId)`,
+`suppliers(id, companyId)`, and `expense_categories(id, companyId)`
+unique keys already exist; do not recreate them.
+
+This is a targeted review of the five later migrations, **not** a
+guarantee that all earlier ERP tables have tenant-composite FKs.
+
+## Supporting keys that must be independently verified
+
+The following referenced pairs are not declared as unique pairs in the
+current Prisma models: `customers(id, companyId)`,
+`sales_orders(id, companyId)`, `products(id, companyId)`,
+`quotations(id, companyId)`, `accounts(id, companyId)`, and
+`journal_entries(id, companyId)`. Verify catalog state before assuming
+the historical DDL matches the Prisma schema; if absent, propose additive
+unique indexes/constraints for exactly those pairs.
+
+The existing `users(id, companyId)` and
+`expense_categories(id, companyId)` pairs are defined in prior migrations.
+Verify their actual catalog definitions during a separately authorized
+inspection. A company-scoped sequence/key such as
+`(companyId, quotationNumber)` is **not** interchangeable with the
+required unique pair `(id, companyId)`.
+
+## Preflight evidence to require before any DDL
+
+Run catalog/data checks only against a separately authorized disposable
+fixture, not the live/preview database or protected Stage 2. Record
+**counts and synthetic IDs, not private user data**, for:
+
+1. Every quotation whose customer, creator, or non-null converted sales
+   order belongs to a different company.
+2. Every quotation line whose referenced quote's company differs from
+   its product's company.
+3. Every account whose optional parent account belongs to a different
+   company, plus self-links/cycles that a composite FK alone will not fix.
+4. Every journal whose creating or non-null posting user is foreign, and
+   every journal line whose account and journal company differ.
+5. Every accounting period whose non-null closing user is foreign.
+6. Every company-account mapping whose **any one** of seven referenced
+   accounts is foreign. Null optional references should be allowed.
+7. Every expense category/account mapping whose category or expense
+   account is foreign; also check category deletion behavior.
+
+An example **review-only** data query shape for a quote/product mismatch:
+
+```sql
+-- ILLUSTRATIVE REVIEW QUERY ONLY; do not run against protected/hosted DB.
+SELECT count(*) AS bad_quotation_product_links
+FROM "quotation_lines" line
+JOIN "quotations" q ON q.id = line."quotationId"
+JOIN "products" p ON p.id = line."productId"
+WHERE q."companyId" IS DISTINCT FROM p."companyId";
+```
+
+Before the additive constraints can be enforced, mismatches must be zero
+or separately reviewed and repaired. Do not automatically rewrite
+`companyId` on customer records, accounts, financial entries, or audit
+history. Zero existing mismatches establishes only a clean current
+snapshot, not protection from later writes.
+
+## Proposed migration dependency order (NOT approved to execute)
+
+### Phase A — schema/catalog review, no writes
+
+Verify table names and existing FKs/indexes in PostgreSQL 16, Prisma
+field/relationship annotations, which writes come from seed/fixture or
+business services, cross-company negative tests, and the minimum
+permissions needed for intended behavior. Obtain approval for the
+precise follow-up migration and any reversibility/deployment plan.
+
+### Phase B — parent uniqueness
+
+Add unique `(id, companyId)` referenced keys to `customers`,
+`sales_orders`, `products`, `quotations`, `accounts` and
+`journal_entries`, only if absent. Review index build locks/DDL
+transaction behavior; `CREATE INDEX CONCURRENTLY` cannot run inside a
+normal transaction block. Do not claim concurrent index creation is
+automatically compatible with Prisma Migrate's execution model.
+
+### Phase C — child company ownership
+
+For `quotation_lines` and `journal_lines` add a company identity
+column, initially nullable. Populate it *only from the existing
+quote/journal parent* after data-mismatch preflight, in controlled
+transactions. Review service inserts (including nested Prisma writes
+and any `createMany`), test fixtures and reporting code, then make the
+column required with a reviewed constraint/validation procedure.
+The parent's identity and the referenced product/account must both
+match the child company's identity. Merely adding a column without both
+FKs is insufficient.
+
+### Phase D — composite FKs and delete semantics
+
+Use joint `(foreignId, companyId)` FKs for all the relationships in
+the inventory. Consider `NOT VALID` followed by `VALIDATE CONSTRAINT`
+where supported and appropriate, but validate existing rows and locking
+impacts before any cutover. Retain the desired update/delete behavior.
+
+**Special case: `quotations.convertedSalesOrderId` is nullable and its
+current FK uses `ON DELETE SET NULL`.** A naïve composite
+`ON DELETE SET NULL` can also null `companyId`, which is invalid and
+would corrupt tenant identity. For PostgreSQL 16, a candidate is a
+column-specific `ON DELETE SET NULL ("convertedSalesOrderId")`, to
+preserve `companyId`; confirm Postgres syntax/Prisma schema generation
+compatibility before selecting that option. Alternatively, explicitly
+review changing this deletion behavior to `RESTRICT`, together with
+the application consequences. Do **not** deploy a composite FK whose
+delete action erases `companyId`.
+
+For `quotation_lines` and `journal_lines`, deleting the parent has
+the existing cascade behavior, but the product/account association
+must remain restricted. For nullable user/account/parent references,
+review `MATCH SIMPLE` null semantics, constraint names and
+`ON UPDATE RESTRICT` or equivalent policy.
+
+### Phase E — Prisma/fixtures/CI evidence
+
+Update the Prisma composite `@relation(fields: ..., references: ...)`
+annotations and `@@unique([id, companyId])` declarations where
+needed. Run `prisma validate`, `prisma generate`, build and type
+checks in disposable CI. Modify nested line write code to populate
+the company field explicitly.
+
+In **newly authorized disposable CI data only**, assert:
+- same-company quotation/customer/creator/order/product associations
+  succeed, and cross-tenant inserts/updates fail at PostgreSQL (SQLSTATE
+  foreign-key violation, not just a service's thrown application error);
+- cross-company account hierarchy, GL creator/poster/account, period
+  closer, all seven account mapping slots and expense mappings fail;
+- ordinary NULL optional references and correct cascade/restrict
+  semantics continue to work;
+- two-tenant successful postings, request replay, accounting
+  periods, balanced journals, source-to-ledger and audit baselines
+  still reconcile with no false cross-tenant rejections;
+- a rejected write does not change source rows, stock, posted journal,
+  posting audit or grants.
+
+Keep the two finance policy refusals intact:
+`INPUT_TAX_ELIGIBILITY_POLICY_UNAPPROVED` and
+`EXPENSE_POSTING_POLICY_BLOCKED`. These are **policy gates**,
+not mere FK-validation issues.
+
+## Required independent sign-offs
+
+1. Database model + DDL compatibility review, covering original
+   18 migrations and any additional migration needed.
+2. Negative-case disposable PostgreSQL evidence with exact new commit
+   and both CI workflows PASS.
+3. Prisma write-path and fixture compatibility review, including line
+   backfills, company identity and audit invariants.
+4. Separate owner/operator approval for the protected four-company
+   browser schema and for creating *new* roles, test database, grants,
+   migrations, sessions and financial source records.
+5. Finance-policy approval before treating blocked tax-credit and
+   expense recognition as accepted accounting flows.
+6. Separate approval to update the guarded launcher and signed
+   checkpoint format, with deliberate treatment of old checkpoints.
+
+**Decision: DESIGN ONLY · PINS UNCHANGED · NO MIGRATION RUN · NO
+HOSTED DATA CHANGE · NO RENDER DEPLOY · PR REMAINS DRAFT.**
