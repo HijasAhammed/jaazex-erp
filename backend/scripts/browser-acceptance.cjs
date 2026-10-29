@@ -7,6 +7,7 @@ const crypto = require('node:crypto');
 const net = require('node:net');
 const { spawnSync } = require('node:child_process');
 const ROOT = path.resolve(__dirname, '../..');
+const { validateLedgerSources } = require('./browser-ledger-sources.cjs');
 const STORE = path.join(ROOT, 'node_modules/.cache/browser-acceptance.local');
 const PIN = Object.freeze({ cluster: '7693253845535830348', host: '127.0.0.1', port: 5432, backend: 5101, frontend: 3002 });
 const MIGRATIONS = Object.freeze({
@@ -178,7 +179,7 @@ async function snapshot(tx) {
     const rows = await tx.$queryRawUnsafe('SELECT * FROM "' + table + '" ORDER BY id');
     invariant[table] = { count: rows.length, hash: hash(JSON.stringify(rows)) };
   }
-  const invoices = await tx.supplierInvoice.findMany({ orderBy: { id: 'asc' }, select: { id: true, companyId: true, supplierId: true, currency: true, status: true, totalAmount: true, paidAmount: true, balanceAmount: true, dueDate: true } });
+  const invoices = await tx.supplierInvoice.findMany({ orderBy: { id: 'asc' }, select: { id: true, companyId: true, supplierId: true, currency: true, status: true, totalAmount: true, paidAmount: true, balanceAmount: true, invoiceDate: true, dueDate: true } });
   const payments = await tx.supplierPayment.findMany({ orderBy: { id: 'asc' }, select: { id: true, companyId: true, supplierId: true, currency: true, supplierInvoiceId: true, amount: true, paymentDate: true } });
   const audits = await tx.auditLog.findMany({ select: { companyId: true, event: true, details: true } });
   guard(payments.every(p => invoices.some(i => i.id === p.supplierInvoiceId)), 'FINANCIAL_RECONCILIATION_FAILED');
@@ -199,16 +200,28 @@ async function snapshot(tx) {
   // The enclosing caller opens a read-only transaction. The validator
   // compares complete per-tenant ledger entries, accounts and existing audits.
   // Do not silently omit these models on an outdated database schema.
+  const journals = await tx.journalEntry.findMany({
+    orderBy: { id: 'asc' },
+    include: { lines: { select: { accountId: true, debit: true, credit: true } } },
+  });
+  const sourceDocuments = {
+    supplierInvoices: invoices,
+    supplierPayments: payments,
+    salesInvoices: await tx.salesInvoice.findMany({ select: {
+      id: true, companyId: true, currency: true, status: true, totalAmount: true, invoiceDate: true, customerId: true,
+    } }),
+    customerPayments: await tx.customerPayment.findMany({ select: {
+      id: true, companyId: true, currency: true, amount: true, paymentDate: true, salesInvoiceId: true, customerId: true,
+    } }),
+  };
+  const ledgerSourceCheck = validateLedgerSources({ journals, sourceDocuments });
   const ledger = validateLedgerSnapshot({
     companies: await tx.company.findMany({ select: { id: true, currency: true } }),
     accounts: await tx.account.findMany({ select: { id: true, companyId: true, isGroup: true } }),
-    journals: await tx.journalEntry.findMany({
-      orderBy: { id: 'asc' },
-      include: { lines: { select: { accountId: true, debit: true, credit: true } } },
-    }),
+    journals,
     audits,
   });
-  return { invariant, financial: { invoices, payments, auditCount: audits.length,
+  return { invariant, ledgerSourceCheck, financial: { invoices, payments, auditCount: audits.length,
     auditEvents: audits.reduce((out, a) => { out[a.event] = (out[a.event] || 0) + 1; return out; }, {}) }, valuation, ledger };
 }
 function sameInvariants(before, after) {

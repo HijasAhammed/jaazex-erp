@@ -58,6 +58,8 @@ jobs:
         # Pure refusal/contract tests only: no Stage 2 approval, credentials,
         # browser sessions, service start, or browser fixture initialization.
         run: node --test --test-concurrency=1 backend/tests/browser-acceptance-launcher.test.cjs
+      - name: Verify offline source-document reconciliation contract
+        run: node --test backend/tests/browser-ledger-sources.test.cjs
       - name: Verify offline 18-migration ledger reconciliation contract
         # Pure in-memory scenarios. No credentials, browser launch or DB writes.
         run: node --test backend/tests/browser-ledger-contract.test.cjs

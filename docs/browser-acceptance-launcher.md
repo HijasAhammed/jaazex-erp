@@ -193,6 +193,23 @@ or UI acceptance**, nor evidence that structurally seeded invoices
 satisfy all normal business workflow rules. The actual guarded browser
 fixture and 18-migration repin remain blocked pending separate approvals.
 
+## Read-only ledger/source-document identity verification
+
+A separate pure, zero-I/O `backend/scripts/browser-ledger-sources.cjs`
+validator checks posted sales invoice, customer payment, supplier bill and
+supplier payment journals against their **actual source document IDs, tenant,
+currency, amount and UTC business date**. It rejects missing/duplicated
+sources, wrong company, altered values and unauthorized posting statuses;
+payments also require a matching tenant-owned source invoice and
+customer/supplier identity.
+
+The guarded browser snapshot supplies all four collections from the
+**same read-only transaction** as its existing stock, AP and GL checks.
+The read-only source-check count is included in the report. Dedicated
+in-memory regression tests cover all source types and failure paths.
+This is not authorization to repin 13 to 18 migrations, provision any
+protected fixtures, run Stage 2 or merge/deploy.
+
 ## Commands (only after separate Stage 2 authorization)
 
 Run from `D:\JAAZEX TECHNOLOGIES\Jaazex ERP\Code`. The operator must first provide

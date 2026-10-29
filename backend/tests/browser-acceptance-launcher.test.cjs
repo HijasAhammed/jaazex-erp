@@ -132,6 +132,7 @@ test('snapshot reconciles payment amounts, status, ownership, audit and exact mi
   const mock = (b = bill, p = payment, a = [audit]) => ({
     $queryRawUnsafe: async sql => sql.startsWith('SELECT *') ? [{ id: 'synthetic' }] : [{ companyId: 'tenant', currency: 'INR', amount: '100.00' }],
     supplierInvoice: { findMany: async () => [b] }, supplierPayment: { findMany: async () => [p] }, auditLog: { findMany: async () => a },
+    salesInvoice: { findMany: async () => [] }, customerPayment: { findMany: async () => [] },
     company: { findMany: async () => [{ id: 'tenant', currency: 'INR' }] },
     account: { findMany: async () => [] }, journalEntry: { findMany: async () => [] },
   });
@@ -148,17 +149,28 @@ test('read-only browser snapshot reconciles real ledger models and rejects journ
   const audit = { companyId, event: 'SUPPLIER_PAYMENT_POSTED_TO_LEDGER',
     details: { entity: 'JOURNAL_ENTRY', entityId: journalId, paymentId: 'synthetic-pay' } };
   const journal = { id: journalId, companyId, currency: 'INR', entryNumber: 'SYNTHETIC-1',
+    entryDate: new Date('2026-10-14T00:00:00.000Z'),
     status: 'POSTED', postedById: crypto.randomUUID(), postedAt: new Date('2026-10-14T12:00:00Z'),
     sourceType: 'SUPPLIER_PAYMENT', sourceId: 'synthetic-pay',
     totalDebit: new D('40.25'), totalCredit: new D('40.25'), lines: [
       { accountId: accountOne, debit: new D('40.25'), credit: new D('0') },
       { accountId: accountTwo, debit: new D('0'), credit: new D('40.25') },
     ] };
+  const supplierBill = { id: 'synthetic-bill', companyId, supplierId: 'supplier',
+    currency: 'INR', status: 'PAID', totalAmount: new D('40.25'),
+    paidAmount: new D('40.25'), balanceAmount: new D('0'),
+    invoiceDate: new Date('2026-10-14T00:00:00.000Z') };
+  const sourcePayment = { id: 'synthetic-pay', companyId, supplierId: 'supplier',
+    currency: 'INR', supplierInvoiceId: 'synthetic-bill', amount: new D('40.25'),
+    paymentDate: new Date('2026-10-14T00:00:00.000Z') };
+  const recorded = { companyId, event: 'SUPPLIER_PAYMENT_RECORDED',
+    details: { paymentId: 'synthetic-pay', invoiceId: 'synthetic-bill' } };
   function mock(journals = [], audits = []) {
     return {
       $queryRawUnsafe: async sql => sql.startsWith('SELECT *') ? [] : [{ companyId, currency: 'INR', amount: '100.00' }],
-      supplierInvoice: { findMany: async () => [] }, supplierPayment: { findMany: async () => [] },
-      auditLog: { findMany: async () => audits }, company: { findMany: async () => [{ id: companyId, currency: 'INR' }] },
+      supplierInvoice: { findMany: async () => [supplierBill] }, supplierPayment: { findMany: async () => [sourcePayment] },
+      salesInvoice: { findMany: async () => [] }, customerPayment: { findMany: async () => [] },
+      auditLog: { findMany: async () => [recorded, ...audits] }, company: { findMany: async () => [{ id: companyId, currency: 'INR' }] },
       account: { findMany: async () => [{ id: accountOne, companyId, isGroup: false }, { id: accountTwo, companyId, isGroup: false }] },
       journalEntry: { findMany: async () => journals },
     };
@@ -176,6 +188,9 @@ test('read-only browser snapshot reconciles real ledger models and rejects journ
   ]) {
     await assert.rejects(() => launcher.snapshot(mock([row], relatedAudits)), error => error.code === code);
   }
+  const changedSource = mock([journal], [audit]);
+  changedSource.supplierPayment.findMany = async () => [{ ...sourcePayment, amount: new D('40.24') }];
+  await assert.rejects(() => launcher.snapshot(changedSource), e => e.code === 'LEDGER_SOURCE_AMOUNT_MISMATCH');
   const missingModel = mock();
   delete missingModel.journalEntry;
   await assert.rejects(() => launcher.snapshot(missingModel), TypeError);
