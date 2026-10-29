@@ -27,6 +27,15 @@ remain required.
   real end-to-end browser session. Migrating cleanly does **not** prove database
   tenant constraints, workflow suitability, tax compliance, or UI acceptance.
 
+## Additive constraint proposal
+
+The follow-up [tenant-composite constraint design](stage2-additive-tenant-constraints-design.md)
+maps exact parent/child ownership keys, the missing company columns on
+quotation and journal lines, necessary unique pairs, preflight mismatch
+counts, delete-action hazards, Prisma updates and PostgreSQL negative
+tests. **It is source-only planning, not an executable migration or a
+change to the protected launcher.**
+
 ## Migration-by-migration source findings
 
 | Migration | Present source evidence | Unresolved compatibility / negative test |
