@@ -210,6 +210,27 @@ in-memory regression tests cover all source types and failure paths.
 This is not authorization to repin 13 to 18 migrations, provision any
 protected fixtures, run Stage 2 or merge/deploy.
 
+## Disposable-PostgreSQL source-document reconciliation evidence
+
+The `backend/tests/postgres-ledger-source-posting.test.cjs` suite now
+retrieves **actual persisted** sales invoices, customer payments, supplier
+invoices and supplier payments from the GitHub Actions disposable database
+and passes them, with the posted journals, into the same pure
+`validateLedgerSources` function called by the protected browser snapshot.
+The expected four posted source documents reconcile by company, currency,
+amount, UTC business date, posting status and payment-parent identity.
+
+Additional **in-memory-only tampering** in that PostgreSQL test confirms
+that wrong invoice amounts, payment dates, tenant ownership, payment parent
+links and draft source statuses are rejected without modifying any persisted
+financial record. It also confirms no ledger entry was created for the
+taxed supplier bill blocked by the unapproved input-tax eligibility policy.
+
+This verifies the source validator against data from the isolated CI
+database, **not** the protected browser checkout, normal customer/supplier
+document-generation workflows, actual GST/VAT policy approval, or a live
+Render service. The 13-versus-18 guarded migration blocker stays intact.
+
 ## Commands (only after separate Stage 2 authorization)
 
 Run from `D:\JAAZEX TECHNOLOGIES\Jaazex ERP\Code`. The operator must first provide

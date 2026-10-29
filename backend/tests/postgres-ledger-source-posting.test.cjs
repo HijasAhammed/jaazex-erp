@@ -21,6 +21,7 @@ require('../dist/config/test-database').assertIsolatedTestDatabase(process.env.T
 const { prisma } = require('../dist/config/database');
 const { AccountingService } = require('../dist/services/accounting.service');
 const { validateLedgerSnapshot } = require('../scripts/browser-ledger-contract.cjs');
+const { validateLedgerSources } = require('../scripts/browser-ledger-sources.cjs');
 after(async () => { await prisma.$disconnect(); });
 
 test('source postings reconcile and prohibited tax/expense writes leave zero GL drift', async () => {
@@ -211,6 +212,64 @@ test('source postings reconcile and prohibited tax/expense writes leave zero GL 
     }),
     journals, audits,
   });
+  // Run the new read-only source contract against documents actually persisted
+  // by isolated PostgreSQL. This is separate from the offline/mock regression.
+  const sourceDocuments = {
+    salesInvoices: await prisma.salesInvoice.findMany({
+      where: { companyId: { in: companyIds } },
+      select: { id: true, companyId: true, currency: true, status: true, totalAmount: true,
+        invoiceDate: true, customerId: true },
+    }),
+    customerPayments: await prisma.customerPayment.findMany({
+      where: { companyId: { in: companyIds } },
+      select: { id: true, companyId: true, currency: true, amount: true, paymentDate: true,
+        salesInvoiceId: true, customerId: true },
+    }),
+    supplierInvoices: await prisma.supplierInvoice.findMany({
+      where: { companyId: { in: companyIds } },
+      select: { id: true, companyId: true, currency: true, status: true, totalAmount: true,
+        invoiceDate: true, supplierId: true },
+    }),
+    supplierPayments: await prisma.supplierPayment.findMany({
+      where: { companyId: { in: companyIds } },
+      select: { id: true, companyId: true, currency: true, amount: true, paymentDate: true,
+        supplierInvoiceId: true, supplierId: true },
+    }),
+  };
+  assert.deepEqual(validateLedgerSources({ journals, sourceDocuments }), { validatedCount: 4 });
+
+  // Deliberately corrupt only the IN-MEMORY snapshot for each negative case.
+  // Never mutate real persisted invoices, payments, journals, or audit records.
+  function badSource(mutate, code) {
+    const snapshot = {
+      journals: journals.map(j => ({ ...j })),
+      sourceDocuments: Object.fromEntries(Object.entries(sourceDocuments).map(([key, rows]) =>
+        [key, rows.map(row => ({ ...row }))])),
+    };
+    mutate(snapshot);
+    assert.throws(() => validateLedgerSources(snapshot), e => e.code === code, code);
+  }
+  badSource(s => {
+    s.sourceDocuments.salesInvoices.find(d => d.id === invoice.id).totalAmount = '118.01';
+  }, 'LEDGER_SOURCE_AMOUNT_MISMATCH');
+  badSource(s => {
+    s.sourceDocuments.customerPayments.find(d => d.id === customerPayment.id).paymentDate =
+      new Date('2026-10-22T00:00:00.000Z');
+  }, 'LEDGER_SOURCE_DATE_MISMATCH');
+  badSource(s => {
+    s.sourceDocuments.supplierInvoices.find(d => d.id === untaxed.id).companyId = india.c.id;
+  }, 'LEDGER_SOURCE_TENANT_MISMATCH');
+  badSource(s => {
+    s.sourceDocuments.supplierPayments.find(d => d.id === payment.id).supplierInvoiceId = taxed.id;
+  }, 'LEDGER_SOURCE_PARENT_MISMATCH');
+  badSource(s => {
+    s.sourceDocuments.supplierInvoices.find(d => d.id === untaxed.id).status = 'DRAFT';
+  }, 'LEDGER_SOURCE_STATUS_MISMATCH');
+  // Posting to the taxed supplier bill stays blocked and absent from GL.
+  assert.equal(journals.filter(j => j.sourceType === 'SUPPLIER_INVOICE' && j.sourceId === taxed.id).length, 0);
+  assert.equal(await prisma.journalEntry.count({ where: { companyId: { in: companyIds } } }), 4,
+    'In-memory tampering must not write or duplicate PostgreSQL journals');
+
   assert.deepEqual(ledger.postedTotals.map(t => [t.companyId, t.currency, t.amount]).sort(),
     [[india.c.id, 'INR', '158.25'], [uae.c.id, 'AED', '130.00']].sort());
   assert.equal(ledger.postedCount, 4);
