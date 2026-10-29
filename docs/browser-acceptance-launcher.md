@@ -5,6 +5,10 @@ No database, roles, fixtures, checkpoints or running services were created durin
 implementation. Existing development launchers, ports 5100/3001 and credentials
 are unchanged. No package.json aliases were added.
 
+For the five-migration DB ownership review and four-company protected browser
+specification, see [Stage 2 migration and four-tenant review](stage2-migration-and-four-tenant-review.md).
+This is review material only; no guarded operation is authorized.
+
 ## Current isolated CI evidence — no protected Stage 2 authorization (2026-10-29)
 
 The exact isolated security commit `c5f9d4f` passed both GitHub Actions
