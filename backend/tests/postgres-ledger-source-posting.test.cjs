@@ -260,7 +260,7 @@ test('source postings reconcile and prohibited tax/expense writes leave zero GL 
     s.sourceDocuments.supplierInvoices.find(d => d.id === untaxed.id).companyId = india.c.id;
   }, 'LEDGER_SOURCE_TENANT_MISMATCH');
   badSource(s => {
-    s.sourceDocuments.supplierPayments.find(d => d.id === payment.id).supplierInvoiceId = taxed.id;
+    s.sourceDocuments.supplierPayments.find(d => d.id === payment.id).supplierInvoiceId = 'missing-bill';
   }, 'LEDGER_SOURCE_PARENT_MISMATCH');
   badSource(s => {
     s.sourceDocuments.supplierInvoices.find(d => d.id === untaxed.id).status = 'DRAFT';
