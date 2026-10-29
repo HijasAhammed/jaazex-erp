@@ -190,6 +190,29 @@ Keep the two finance policy refusals intact:
 `EXPENSE_POSTING_POLICY_BLOCKED`. These are **policy gates**,
 not mere FK-validation issues.
 
+## First test-only CI rehearsal — quotation header references
+
+A narrow, isolated PostgreSQL regression at
+`backend/tests/ci-quotation-parent-tenant.test.cjs` uses the already
+configured GitHub-hosted `127.0.0.1:55432/jaazex_erp_test_ci_acceptance`
+database **after** the regular 18 checked-in migrations and other acceptance
+suites. It fails before DDL unless all CI environment/database guards match.
+
+The test first checks for existing foreign-tenant quotation
+customer/creator references, then creates a **CI-only** supporting
+`customers(id, companyId)` unique index and two composite foreign keys,
+validates the constraints, and verifies that raw SQL attempts to assign a
+foreign-tenant customer or creator are rejected by PostgreSQL with no
+change to the original draft quotation. It tests only these two **header**
+relationships; quotation line, sales-order conversion and accounting
+relationships remain unimplemented and unapproved.
+
+**This is not a Prisma migration or protected-schema change.** The
+candidate constraints exist only in the ephemeral CI container, and the
+checked-in schema/18 migrations and guarded launcher/13 pins remain
+unaltered. A real additive migration still requires the full independent
+review and deployment authorization below.
+
 ## Required independent sign-offs
 
 1. Database model + DDL compatibility review, covering original
