@@ -99,3 +99,7 @@ jobs:
         # Adds test-only constraints after other suites; not a checked-in migration.
         # Host/database/username/CI env guards are asserted before any DDL.
         run: node --test --test-concurrency=1 backend/tests/ci-quotation-parent-tenant.test.cjs
+      - name: Rehearse quotation-line tenant ownership and backfill in disposable PostgreSQL
+        # Test-only DDL after normal acceptance and quotation-header checks.
+        # Fails closed unless exact GitHub CI localhost database guards match.
+        run: node --test --test-concurrency=1 backend/tests/ci-quotation-line-tenant.test.cjs

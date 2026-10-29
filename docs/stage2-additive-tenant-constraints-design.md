@@ -218,6 +218,31 @@ checked-in schema/18 migrations and guarded launcher/13 pins remain
 unaltered. A real additive migration still requires the full independent
 review and deployment authorization below.
 
+## Second test-only CI rehearsal — quotation line ownership
+
+The separate \`backend/tests/ci-quotation-line-tenant.test.cjs\` runs after
+the parent-quotation CI test in the already guarded, disposable GitHub
+Actions PostgreSQL database. It creates an intentionally foreign-tenant
+product reference using the legacy single-column line FKs, proves a
+preflight query detects that fictional mismatch, and deletes only the
+invalid synthetic row **before any candidate DDL**.
+
+The test creates CI-only \`(id, companyId)\` supporting unique indexes on
+quotes and products, adds \`quotation_lines.companyId\`, backfills from
+the owning quotation, enforces NOT NULL, and adds/validates both
+\`(quotationId, companyId)\` and \`(productId, companyId)\` composite FKs.
+It expects direct SQL foreign-product, foreign-quotation and attempted
+company-reassignment updates to fail, while a same-company product change
+preserves line amounts, quantity and ledger counts.
+
+**Important:** the actual Prisma QuotationLine model and nested creation
+paths still lack a \`companyId\` field. The test is only a temporary
+PostgreSQL proof and **does not prove future application write
+compatibility**. Review and update Prisma schema, service writers,
+fixture initialization, pre-existing-row backfill, locking and reversal
+strategy before proposing any additive migration. No protected
+migration, hosted database, browser session, grant or Render change.
+
 ## Required independent sign-offs
 
 1. Database model + DDL compatibility review, covering original
