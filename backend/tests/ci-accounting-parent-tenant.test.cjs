@@ -82,12 +82,12 @@ test('CI-only GL creator/poster, account parent, and period closer FKs reject fo
       passwordHash: 'CI_NON_LOGIN_FIXTURE', status: 'ACTIVE',
     } });
     const parent = await prisma.account.create({ data: {
-      companyId: company.id, code: 'GROUP-' + label + '-' + tag.slice(0, 18),
+      companyId: company.id, code: 'GROUP-' + label + '-' + tag.slice(0, 18).toUpperCase(),
       name: 'Fictional ' + label + ' parent', type: 'ASSET',
       isGroup: true, isActive: true,
     } });
     const child = await prisma.account.create({ data: {
-      companyId: company.id, code: 'CHILD-' + label + '-' + tag.slice(0, 18),
+      companyId: company.id, code: 'CHILD-' + label + '-' + tag.slice(0, 18).toUpperCase(),
       name: 'Fictional ' + label + ' child', type: 'ASSET',
       isGroup: false, isActive: true,
     } });
