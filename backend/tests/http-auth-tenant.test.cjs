@@ -125,6 +125,13 @@ test('signed-in HTTP requests enforce fresh tenant, entitlement and permission b
  const matchingSelectors=await request(app).get('/api/v1/invoices')
    .query({companyId:a.id}).set({...tokenA,'x-company-id':a.id});
  assert.equal(matchingSelectors.status,200,JSON.stringify(matchingSelectors.body));
+ // A matching query/header must not hide a conflicting POST body tenant selector.
+ // Rejected request must preserve the owner's draft invoice unchanged.
+ const maskedBody=await request(app).post('/api/v1/invoices/'+invoiceA.id+'/cancel')
+   .query({companyId:a.id}).set({...tokenA,'x-company-id':a.id}).send({companyId:b.id});
+ assert.equal(maskedBody.status,403,JSON.stringify(maskedBody.body));
+ assert.equal(maskedBody.body.error?.code,'TENANT_ISOLATION_VIOLATION');
+ assert.equal((await prisma.salesInvoice.findUniqueOrThrow({where:{id:invoiceA.id}})).status,'DRAFT');
  const denyCrossCancel=await request(app).post('/api/v1/invoices/'+invoiceB.id+'/cancel').set(tokenA).send({});
  assert.equal(denyCrossCancel.status,404);
  assert.equal((await prisma.salesInvoice.findUniqueOrThrow({where:{id:invoiceB.id}})).status,'DRAFT');
