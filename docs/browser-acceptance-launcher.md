@@ -5,6 +5,30 @@ No database, roles, fixtures, checkpoints or running services were created durin
 implementation. Existing development launchers, ports 5100/3001 and credentials
 are unchanged. No package.json aliases were added.
 
+## Current isolated CI evidence — no protected Stage 2 authorization (2026-10-29)
+
+The exact isolated security commit `c5f9d4f` passed both GitHub Actions
+checks: [PostgreSQL tenant, rollback and authenticated HTTP acceptance](https://github.com/HijasAhammed/jaazex-erp/actions/runs/40928881610)
+and [dependency/build/security checks](https://github.com/HijasAhammed/jaazex-erp/actions/runs/40928881231).
+The tenant HTTP test now rejects conflicting company selectors supplied
+via query/header or query/header/body and confirms a denied body-conflict
+attempt leaves the original invoice DRAFT. These checks use GitHub-hosted,
+disposable CI resources; they are **not protected browser Stage 2 evidence**.
+
+**Protected browser readiness gate (all remain open):**
+
+| Gate | Current evidence | Required before Stage 2 approval |
+| --- | --- | --- |
+| Migration compatibility | Source reviewed; 18 repository migrations versus 13 pinned launcher migrations | Independently review the five later migrations, fixture compatibility and hashes; explicitly approve any launcher change |
+| Four protected companies | Four synthetic accounting descriptors and separate disposable CI rows only; protected launcher still seeds three | Review actual registered India, UAE, restricted India and unregistered India protected fixtures, roles, grants, tax and entitlement baselines |
+| Financial reconciliation | Read-only guarded snapshot includes ledger balancing, audit, source-document reconciliation; CI service and in-memory tests pass | Stage 2 validation against the actual protected fixtures, including failed writes, postings, report totals and signed checkpoints |
+| Real application workflows | Some signed-in HTTP acceptance on isolated CI, not browser sessions | Browser invoice/tax UI, PDF, reports, navigation, login/session refresh, and cross-tenant/restricted-user refusal |
+| Finance policy | Supplier input-tax eligibility and expense-to-ledger recognition intentionally blocked | Separate explicit tax/expense policy decisions and matching positive/negative posting acceptance |
+| Operator authorization | No permission to provision guarded Stage 2 resources | Separate approval for database/role creation, schema migrations, fixture/grant writes, service startup and financial actions |
+
+Do not infer approval from green CI, source review, migration success in
+disposable CI, or PR status. Keep the PR draft and the live preview unchanged.
+
 ## Current branch compatibility blocker (2026-10-29)
 
 **DO NOT RUN the browser-acceptance commands below against the current checkout.**
@@ -46,7 +70,7 @@ still pins 13 and must refuse current checkouts.
 | --- | --- | --- |
 | `20261021180000_expense_recording` | Adds expense categories/expenses with tenant-composite foreign keys and request-id uniqueness. Current three fixtures create no expenses. | Explicit Expenses entitlement and per-user grant scenario, expense audit + idempotency, and financial-policy decision; expense ledger posting remains blocked. |
 | `20261021200000_quotations_management` | Adds quotes/lines; existing fixtures have suppliers but **no customers or sales quotations**. | Add disposable customers, quotation conversion tests and cross-tenant read/write denial without changing PO/GRN baseline. |
-| `20261021220000_accounting_general_ledger` | Adds accounts, journal entries and lines. Existing snapshot verifies AP payments but **does not reconcile journal debit/credit or ledger source identity**. | Capture GL baseline; check journals balance, owner, currency, source and audit exactly once, including failed writes. |
+| `20261021220000_accounting_general_ledger` | Adds accounts, journal entries and lines. The guarded read-only snapshot **now validates** posted journal balancing, owner/currency, sources and matching posting audits. | Validate actual protected fixture account/GL baselines and failed writes under separately authorized Stage 2; offline and disposable CI tests do not prove browser acceptance. |
 | `20261021230000_accounting_periods_and_sales_posting` | Adds accounting periods, company account mappings and source uniqueness. No accounting periods or account mappings are prepared by current fixture. | Controlled per-tenant open periods, mapped accounts, cross-tenant account rejection and idempotent source posting tests. |
 | `20261021235000_supplier_finance_and_expense_posting` | Adds AP, input-tax and inventory-clearing mappings, and expense category/account mapping. Existing India/UAE supplier bill fixtures are both **taxed**. | Taxed supplier-bill GL posting intentionally fails with `INPUT_TAX_ELIGIBILITY_POLICY_UNAPPROVED`; do not treat it as an accepted GL posting scenario. Supplier payments need separate mapping and posted-entry checks. |
 
@@ -85,10 +109,12 @@ Totals are calculated separately for each company and currency, never summed
 across INR and AED. Its current source-specific audit rules cover manual,
 sales invoice, customer payment, supplier invoice and supplier payment postings.
 
-The same module exports four **proposed scenario descriptors** (registered
-India GST, UAE VAT, restricted India and unregistered India GST). These are
-planning data **only**, not database fixtures. No tax result is assumed for
-the unregistered scenario until tax-engine and UI acceptance verifies it.
+The same module exports four **proposed protected-browser scenario descriptors**
+(registered India GST, UAE VAT, restricted India and unregistered India).
+A separate GitHub-hosted disposable PostgreSQL CI test creates synthetic rows
+for those four scenarios, and signed-in CI HTTP tests cover unregistered India
+tax behavior. The protected browser launcher still provisions only three
+fixtures; no fourth protected fixture or real browser tax/PDF acceptance exists.
 
 The validator is now **wired to the guarded launcher read-only snapshot**:
 the snapshot loads companies, accounts, journal entries with lines and audit
@@ -107,10 +133,11 @@ responses. **No guarded database was initialized or accessed by these
 tests.** Scenario descriptors remain planning-only; no company or grant
 was created. This source integration alone does not prove the 18-migration
 runtime, tax correctness, finance policies, or real browser acceptance.
-Before any 18-migration repin or approved Stage 2 execution, review and
-wire the contract into the protected read-only snapshot; add the actual
-disposable fourth fixture and verify account periods/mappings, expense
-posting policy and real-browser transaction evidence.
+The contract is already wired into the protected read-only snapshot's
+source code. Before any separately approved 18-migration repin or Stage 2
+execution, independently review migration compatibility, add and validate
+the actual protected fourth fixture, verify accounting periods/mappings,
+resolve the blocked finance policies, and collect real-browser evidence.
 
 ## CI-only signed-in unregistered India verification
 
