@@ -199,13 +199,18 @@ database **after** the regular 18 checked-in migrations and other acceptance
 suites. It fails before DDL unless all CI environment/database guards match.
 
 The test first checks for existing foreign-tenant quotation
-customer/creator references, then creates a **CI-only** supporting
-`customers(id, companyId)` unique index and two composite foreign keys,
-validates the constraints, and verifies that raw SQL attempts to assign a
-foreign-tenant customer or creator are rejected by PostgreSQL with no
-change to the original draft quotation. It tests only these two **header**
-relationships; quotation line, sales-order conversion and accounting
-relationships remain unimplemented and unapproved.
+customer/creator/converted-sales-order references, then creates
+**CI-only** supporting unique keys and three composite foreign keys.
+It validates the constraints and verifies that raw SQL attempts to
+assign a foreign-tenant customer, creator, or converted sales order
+are rejected by PostgreSQL. It also proves that a legitimate
+same-tenant order may be linked, and its deletion clears only
+`convertedSalesOrderId`, preserving the quotation's `companyId`
+and other fields. The PostgreSQL 16 column-specific
+`ON DELETE SET NULL ("convertedSalesOrderId")` option is **a test-only
+candidate**; Prisma schema generation/constraint compatibility for a
+real migration is **not approved**. Quotation lines, conversion workflow
+and accounting relationships remain unimplemented and unapproved.
 
 **This is not a Prisma migration or protected-schema change.** The
 candidate constraints exist only in the ephemeral CI container, and the

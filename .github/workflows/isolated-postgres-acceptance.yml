@@ -95,7 +95,7 @@ jobs:
         # No real billing session, protected browser, or hosted database writes.
         run: node --test --test-concurrency=1 backend/tests/postgres-ledger-source-posting.test.cjs
 
-      - name: Rehearse quotation parent composite tenant FKs on disposable PostgreSQL
+      - name: Rehearse quotation parent and nullable conversion FKs on disposable PostgreSQL
         # Adds test-only constraints after other suites; not a checked-in migration.
         # Host/database/username/CI env guards are asserted before any DDL.
         run: node --test --test-concurrency=1 backend/tests/ci-quotation-parent-tenant.test.cjs

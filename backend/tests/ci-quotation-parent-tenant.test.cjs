@@ -28,18 +28,22 @@ function isForeignKeyError(error) {
     /foreign key constraint|\\b23503\\b/i.test(String(error?.message));
 }
 
-test('CI-only quotation customer/creator composite FKs reject foreign tenant IDs', async () => {
+test('CI-only quotation customer/creator/converted-order composite FKs enforce tenants', async () => {
   // Check existing rows BEFORE adding/validating any temporary CI constraints.
-  const [badCustomers, badCreators] = await Promise.all([
+  const [badCustomers, badCreators, badOrders] = await Promise.all([
     prisma.$queryRaw`SELECT count(*)::integer AS count
       FROM "quotations" q JOIN "customers" c ON c.id=q."customerId"
       WHERE q."companyId"<>c."companyId"`,
     prisma.$queryRaw`SELECT count(*)::integer AS count
       FROM "quotations" q JOIN "users" u ON u.id=q."createdByUserId"
       WHERE q."companyId"<>u."companyId"`,
+    prisma.$queryRaw`SELECT count(*)::integer AS count
+      FROM "quotations" q JOIN "sales_orders" so ON so.id=q."convertedSalesOrderId"
+      WHERE q."companyId"<>so."companyId"`,
   ]);
   assert.equal(badCustomers[0].count, 0, 'Existing CI quotations must not cross customer tenants');
   assert.equal(badCreators[0].count, 0, 'Existing CI quotations must not cross creator tenants');
+  assert.equal(badOrders[0].count, 0, 'Existing CI converted orders must not cross tenants');
 
   // Users already have an (id, companyId) key from the old permission migration.
   const userKey = await prisma.$queryRaw`SELECT count(*)::integer AS count
@@ -65,10 +69,23 @@ test('CI-only quotation customer/creator composite FKs reject foreign tenant IDs
   await prisma.$executeRawUnsafe(
     'ALTER TABLE "quotations" VALIDATE CONSTRAINT "ci_quote_creator_company_fkey"');
 
+  // A nullable converted-sales-order reference must never null out tenant
+  // identity when its referenced sales order is later deleted.
+  // PostgreSQL 16 supports an explicit SET NULL column list.
+  await prisma.$executeRawUnsafe(
+    'CREATE UNIQUE INDEX "ci_sales_orders_id_companyId_key" ON "sales_orders"("id", "companyId")');
+  await prisma.$executeRawUnsafe(
+    'ALTER TABLE "quotations" ADD CONSTRAINT "ci_quote_converted_order_company_fkey" ' +
+    'FOREIGN KEY ("convertedSalesOrderId", "companyId") REFERENCES "sales_orders"("id", "companyId") ' +
+    'ON DELETE SET NULL ("convertedSalesOrderId") ON UPDATE RESTRICT NOT VALID');
+  await prisma.$executeRawUnsafe(
+    'ALTER TABLE "quotations" VALIDATE CONSTRAINT "ci_quote_converted_order_company_fkey"');
+
   const constraints = await prisma.$queryRaw`SELECT conname, convalidated
     FROM pg_constraint WHERE conname IN
-    ('ci_quote_customer_company_fkey', 'ci_quote_creator_company_fkey')`;
-  assert.equal(constraints.length, 2);
+    ('ci_quote_customer_company_fkey', 'ci_quote_creator_company_fkey',
+     'ci_quote_converted_order_company_fkey')`;
+  assert.equal(constraints.length, 3);
   assert(constraints.every(c => c.convalidated === true));
 
   const tag = randomUUID().replaceAll('-', '');
@@ -120,12 +137,48 @@ test('CI-only quotation customer/creator composite FKs reject foreign tenant IDs
     isForeignKeyError,
     'Cross-tenant quotation creator must fail at the database FK',
   );
-  // Valid same-tenant data and invoice references remain unchanged.
+  // Sales orders need ordinary same-tenant customer and creator fields.
+  // Use separate, synthetic records to test both foreign-tenant rejection
+  // and deletion of a genuinely same-tenant linked order.
+  async function createOrder(tenant, which) {
+    return prisma.salesOrder.create({ data: {
+      companyId: tenant.company.id, orderNumber: 'CI-QSO-' + which + '-' + tag,
+      customerId: tenant.customer.id, createdByUserId: tenant.user.id,
+      status: 'DRAFT', currency: 'INR',
+      subtotal: '10.00', totalAmount: '10.00',
+    } });
+  }
+  const orderA = await createOrder(a, 'A');
+  const orderB = await createOrder(b, 'B');
+
+  // A foreign order must fail even though it exists and has a valid PK.
+  await assert.rejects(
+    () => prisma.$executeRaw`UPDATE "quotations"
+      SET "convertedSalesOrderId"=${orderB.id} WHERE "id"=${quote.id}`,
+    isForeignKeyError,
+    'Foreign-tenant converted sales order must fail at the database FK',
+  );
+  let unchanged = await prisma.quotation.findUniqueOrThrow({ where: { id: quote.id } });
+  assert.equal(unchanged.convertedSalesOrderId, null);
+  assert.equal(unchanged.companyId, a.company.id);
+
+  // A same-tenant link succeeds and deleting the linked order must clear
+  // ONLY convertedSalesOrderId, not the non-null tenant companyId.
+  await prisma.$executeRaw`UPDATE "quotations"
+    SET "convertedSalesOrderId"=${orderA.id} WHERE "id"=${quote.id}`;
+  unchanged = await prisma.quotation.findUniqueOrThrow({ where: { id: quote.id } });
+  assert.equal(unchanged.convertedSalesOrderId, orderA.id);
+  assert.equal(unchanged.companyId, a.company.id);
+  await prisma.salesOrder.delete({ where: { id: orderA.id } });
   const persisted = await prisma.quotation.findUniqueOrThrow({ where: { id: quote.id } });
+  assert.equal(persisted.convertedSalesOrderId, null,
+    'Deleted same-tenant order must clear only its nullable reference');
   assert.equal(persisted.companyId, a.company.id);
   assert.equal(persisted.customerId, a.customer.id);
   assert.equal(persisted.createdByUserId, a.user.id);
   assert.equal(persisted.status, 'DRAFT');
+  assert.equal(await prisma.salesOrder.count({ where: { id: orderA.id } }), 0);
+  assert.equal(await prisma.salesOrder.count({ where: { id: orderB.id } }), 1);
   assert.equal(await prisma.quotation.count({
     where: { companyId: b.company.id },
   }), 0);
