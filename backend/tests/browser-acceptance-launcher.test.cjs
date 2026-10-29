@@ -188,8 +188,12 @@ test('read-only browser snapshot reconciles real ledger models and rejects journ
   ]) {
     await assert.rejects(() => launcher.snapshot(mock([row], relatedAudits)), error => error.code === code);
   }
-  const changedSource = mock([journal], [audit]);
-  changedSource.supplierPayment.findMany = async () => [{ ...sourcePayment, amount: new D('40.24') }];
+  const driftedJournal = { ...journal, totalDebit: new D('40.24'), totalCredit: new D('40.24'),
+    lines: [{ ...journal.lines[0], debit: new D('40.24') },
+      { ...journal.lines[1], credit: new D('40.24') }] };
+  // Preserve the legitimate AP source and its payment audit: only the
+  // accounting journal drifts, so the new source reconciliation must reject.
+  const changedSource = mock([driftedJournal], [audit]);
   await assert.rejects(() => launcher.snapshot(changedSource), e => e.code === 'LEDGER_SOURCE_AMOUNT_MISMATCH');
   const missingModel = mock();
   delete missingModel.journalEntry;
