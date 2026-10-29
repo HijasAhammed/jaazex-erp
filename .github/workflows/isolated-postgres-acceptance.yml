@@ -103,3 +103,7 @@ jobs:
         # Test-only DDL after normal acceptance and quotation-header checks.
         # Fails closed unless exact GitHub CI localhost database guards match.
         run: node --test --test-concurrency=1 backend/tests/ci-quotation-line-tenant.test.cjs
+      - name: Rehearse journal actor, account parent and period closer composite FKs
+        # Adds CI-only FKs on a disposable localhost PostgreSQL database.
+        # Existing journal line/mapping schema and protected Stage 2 remain unchanged.
+        run: node --test --test-concurrency=1 backend/tests/ci-accounting-parent-tenant.test.cjs

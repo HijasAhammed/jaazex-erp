@@ -220,28 +220,51 @@ review and deployment authorization below.
 
 ## Second test-only CI rehearsal — quotation line ownership
 
-The separate \`backend/tests/ci-quotation-line-tenant.test.cjs\` runs after
+The separate `backend/tests/ci-quotation-line-tenant.test.cjs` runs after
 the parent-quotation CI test in the already guarded, disposable GitHub
 Actions PostgreSQL database. It creates an intentionally foreign-tenant
 product reference using the legacy single-column line FKs, proves a
 preflight query detects that fictional mismatch, and deletes only the
 invalid synthetic row **before any candidate DDL**.
 
-The test creates CI-only \`(id, companyId)\` supporting unique indexes on
-quotes and products, adds \`quotation_lines.companyId\`, backfills from
+The test creates CI-only `(id, companyId)` supporting unique indexes on
+quotes and products, adds `quotation_lines.companyId`, backfills from
 the owning quotation, enforces NOT NULL, and adds/validates both
-\`(quotationId, companyId)\` and \`(productId, companyId)\` composite FKs.
+`(quotationId, companyId)` and `(productId, companyId)` composite FKs.
 It expects direct SQL foreign-product, foreign-quotation and attempted
 company-reassignment updates to fail, while a same-company product change
 preserves line amounts, quantity and ledger counts.
 
 **Important:** the actual Prisma QuotationLine model and nested creation
-paths still lack a \`companyId\` field. The test is only a temporary
+paths still lack a `companyId` field. The test is only a temporary
 PostgreSQL proof and **does not prove future application write
 compatibility**. Review and update Prisma schema, service writers,
 fixture initialization, pre-existing-row backfill, locking and reversal
 strategy before proposing any additive migration. No protected
 migration, hosted database, browser session, grant or Render change.
+
+## Third CI-only rehearsal — accounting parent and actor relationships
+
+A new guarded `backend/tests/ci-accounting-parent-tenant.test.cjs`
+checks **four** tenant relationships on disposable GitHub Actions
+PostgreSQL after the existing 18 migrations and prior acceptance tests:
+journal creator, optional journal poster, optional chart-of-accounts
+parent and optional accounting-period closer. The script checks
+pre-existing ownership mismatches first; it then adds/validates
+temporary composite FKs using the existing `users(id, companyId)`
+key and a CI-only `accounts(id, companyId)` unique index.
+
+Synthetic tenant A/B rows are used to test **database-level**
+cross-company rejection for all four relationships. Same-company
+reference updates and optional NULL references must succeed, while
+the synthetic draft journal totals/status, open-period status and
+audit isolation remain unchanged. This **does not** test a real
+financial posting/period-close workflow, account hierarchy cycles,
+journal-line backfills or the seven company account mapping slots.
+
+The future migration, Prisma changes, and protected Stage 2 remain
+unapproved. DDL and synthetic account/user/period writes are limited
+to the expressly guarded **ephemeral CI-only** PostgreSQL container.
 
 ## Required independent sign-offs
 
