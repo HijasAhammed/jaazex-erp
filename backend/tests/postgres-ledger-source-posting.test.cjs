@@ -138,7 +138,7 @@ test('source postings reconcile and prohibited tax/expense writes leave zero GL 
     return prisma.supplierInvoice.create({ data: {
       companyId: uae.c.id, supplierId: supplier.id,
       supplierInvoiceNumber: 'CI-VENDOR-' + suffix + '-' + tag,
-      supplierInvoiceReferenceNormalized: 'CI-VENDOR-' + suffix + '-' + tag,
+      supplierInvoiceReferenceNormalized: ('CI-VENDOR-' + suffix + '-' + tag).toUpperCase(),
       internalRefNumber: 'CI-BILL-' + suffix + '-' + tag,
       createdByUserId: uae.user.id, status: 'FINALIZED',
       finalizedAt: new Date('2026-10-20T12:00:00.000Z'),
