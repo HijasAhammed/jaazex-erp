@@ -87,3 +87,8 @@ jobs:
         # New fictional companies only in the disposable GitHub Actions PostgreSQL.
         # Does not touch the guarded local browser launcher or its fixture initializer.
         run: node --test --test-concurrency=1 backend/tests/postgres-accounting-fixtures.test.cjs
+
+      - name: Verify synthetic finance source posting policies
+        # Service-level sources; only GitHub-hosted disposable PostgreSQL.
+        # No real billing session, protected browser, or hosted database writes.
+        run: node --test --test-concurrency=1 backend/tests/postgres-ledger-source-posting.test.cjs

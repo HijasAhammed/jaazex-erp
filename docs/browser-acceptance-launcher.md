@@ -166,6 +166,33 @@ must still refuse 18-migration checkouts before credential loading.
 The company role/permission and tax settings also require dedicated
 future browser scenario review before any actual fixture activation.
 
+## CI-only source-to-ledger policy rehearsal
+
+`backend/tests/postgres-ledger-source-posting.test.cjs` is a separate
+**GitHub Actions disposable PostgreSQL-only** service-level regression.
+It asserts strict CI/test/database identity before connecting; it creates
+two fictional companies (India INR, UAE AED), separate accounting
+mappings/periods, and **directly seeded structural source documents**.
+It verifies successful journal postings, precise debit/credit totals,
+request-id and source replay without extra entries/audits, and
+cross-company denial for sales invoices and supplier payments.
+
+Policy refusals are checked against actual transactions: a DRAFT sales
+invoice cannot post; a UAE supplier bill with VAT **must fail** with
+`INPUT_TAX_ELIGIBILITY_POLICY_UNAPPROVED`, and expense-to-ledger
+posting **must fail** with `EXPENSE_POSTING_POLICY_BLOCKED`.
+Rejected operations must create no journal or posting audit. Untaxed
+synthetic supplier bills and a separately seeded payment are reconciled
+with posted customer finance records per company/currency by the
+read-only `browser-ledger-contract.cjs` validator.
+
+**Limitation:** The source documents are seeded directly with the CI-only
+Prisma client to isolate accounting service policy checks. This is
+**not end-to-end supplier receiving, tax eligibility, payment allocation
+or UI acceptance**, nor evidence that structurally seeded invoices
+satisfy all normal business workflow rules. The actual guarded browser
+fixture and 18-migration repin remain blocked pending separate approvals.
+
 ## Commands (only after separate Stage 2 authorization)
 
 Run from `D:\JAAZEX TECHNOLOGIES\Jaazex ERP\Code`. The operator must first provide
