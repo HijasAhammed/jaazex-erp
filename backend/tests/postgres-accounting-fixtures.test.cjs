@@ -1,0 +1,201 @@
+'use strict';
+// CI-ONLY accounting/fixture rehearsal on GitHub-hosted disposable PostgreSQL.
+// This is NOT the guarded local browser Stage 2 fixture initializer.
+// No reset/drop, credentials, browser launch, grants or hosted service access.
+const { test, after } = require('node:test');
+const assert = require('node:assert/strict');
+const { randomUUID } = require('node:crypto');
+
+assert.equal(process.env.GITHUB_ACTIONS, 'true');
+assert.equal(process.env.JAAZEX_CI_PG_ACCEPTANCE, 'true');
+assert.equal(process.env.NODE_ENV, 'test');
+assert.equal(process.env.DATABASE_URL, process.env.TEST_DATABASE_URL);
+const db = new URL(process.env.TEST_DATABASE_URL);
+assert.equal(db.protocol, 'postgresql:');
+assert.equal(db.hostname, '127.0.0.1');
+assert.equal(db.port, '55432');
+assert.equal(db.pathname, '/jaazex_erp_test_ci_acceptance');
+assert.equal(db.username, 'jaazex_test');
+assert.equal(db.searchParams.get('schema'), 'public');
+const { assertIsolatedTestDatabase } = require('../dist/config/test-database');
+assertIsolatedTestDatabase(process.env.TEST_DATABASE_URL);
+
+const { prisma } = require('../dist/config/database');
+const { AccountingService } = require('../dist/services/accounting.service');
+const { FIXTURE_SCENARIOS, validateLedgerSnapshot } = require('../scripts/browser-ledger-contract.cjs');
+after(async () => { await prisma.$disconnect(); });
+
+test('four fictional CI company scenarios preserve tax flags and tenant-scoped accounting', async () => {
+  const tag = randomUUID().replaceAll('-', '');
+  const ownerRole = await prisma.role.create({ data: { name: 'CI_ACCOUNT_OWNER_' + tag, isSystem: false } });
+  const restrictedRole = await prisma.role.create({ data: { name: 'CI_ACCOUNT_RESTRICTED_' + tag, isSystem: false } });
+  const scenarios = new Map();
+
+  // These are independent ephemeral CI records, NOT browser acceptance fixtures.
+  for (const [index, scenario] of FIXTURE_SCENARIOS.entries()) {
+    const india = scenario.country === 'INDIA';
+    const company = await prisma.company.create({ data: {
+      companyCode: 'CI-LEDGER-' + index + '-' + tag,
+      name: 'Fictional ' + scenario.key, country: scenario.country,
+      currency: scenario.currency, state: india ? 'Kerala' : 'Dubai',
+    } });
+    const user = await prisma.user.create({ data: {
+      companyId: company.id, roleId: scenario.restricted ? restrictedRole.id : ownerRole.id,
+      email: 'ci-ledger-' + index + '-' + tag + '@ci.invalid', fullName: 'Synthetic operator ' + index,
+      passwordHash: 'CI_NON_LOGIN_FIXTURE', status: 'ACTIVE',
+    } });
+    const config = await prisma.companyTaxConfig.create({ data: {
+      companyId: company.id, taxRegime: scenario.taxRegime,
+      state: india ? 'Kerala' : 'Dubai',
+      gstin: scenario.hasGstin ? '32ABCDE1234F1Z5' : null,
+      trn: india ? null : '100123456789003',
+      taxRegistrationType: scenario.registered ? 'REGULAR' : 'UNREGISTERED',
+      taxRegistrationStatus: scenario.registered ? 'ACTIVE' : 'INACTIVE',
+      isRegistered: scenario.registered,
+    } });
+    assert.equal(config.isRegistered, scenario.registered);
+    assert.equal(Boolean(config.gstin), scenario.hasGstin);
+    assert.equal(config.taxRegime, scenario.taxRegime);
+    assert.equal(config.companyId, company.id);
+    assert.equal(await prisma.userPermissionGrant.count({ where: { userId: user.id } }), 0,
+      'The scenario rehearsal must not grant permissions');
+    scenarios.set(scenario.key, { company, user, config });
+  }
+  assert.equal(scenarios.size, 4);
+  const india = scenarios.get('india-unregistered'), uae = scenarios.get('uae-vat');
+  assert.equal(india.config.taxRegistrationType, 'UNREGISTERED');
+  assert.equal(india.config.taxRegistrationStatus, 'INACTIVE');
+  assert.equal(india.company.currency, 'INR');
+  assert.equal(uae.company.currency, 'AED');
+
+  async function accountsFor(f) {
+    const codes = [
+      ['AR', 'Receivables', 'ASSET'],
+      ['SALES', 'Sales Revenue', 'INCOME'],
+      ['TAX', 'Output Tax', 'LIABILITY'],
+      ['BANK', 'Bank Account', 'ASSET'],
+      ['AP', 'Accounts Payable', 'LIABILITY'],
+      ['CLEAR', 'Inventory Clearing', 'ASSET'],
+    ];
+    const result = {};
+    for (const [code, name, type] of codes) {
+      result[code] = await prisma.account.create({ data: {
+        companyId: f.company.id, code, name, type, isActive: true, isGroup: false,
+      } });
+    }
+    return result;
+  }
+  const indiaAcc = await accountsFor(india);
+  const uaeAcc = await accountsFor(uae);
+  function mapping(a) {
+    return {
+      accountsReceivableId: a.AR.id, salesRevenueId: a.SALES.id,
+      outputTaxLiabilityId: a.TAX.id, defaultBankAccountId: a.BANK.id,
+      accountsPayableId: a.AP.id, inventoryClearingAccountId: a.CLEAR.id,
+    };
+  }
+
+  // A foreign-tenant account must fail before any mapping is persisted.
+  await assert.rejects(
+    AccountingService.updateAccountMappings(india.company.id, india.user.id, {
+      ...mapping(indiaAcc), accountsReceivableId: uaeAcc.AR.id,
+    }),
+    error => error.code === 'INVALID_AR_ACCOUNT',
+  );
+  assert.equal(await prisma.companyAccountMapping.count({ where: { companyId: india.company.id } }), 0);
+  const indiaMap = await AccountingService.updateAccountMappings(
+    india.company.id, india.user.id, mapping(indiaAcc));
+  const uaeMap = await AccountingService.updateAccountMappings(
+    uae.company.id, uae.user.id, mapping(uaeAcc));
+  assert.equal(indiaMap.companyId, india.company.id);
+  assert.equal(uaeMap.companyId, uae.company.id);
+  assert.equal((await prisma.companyAccountMapping.findUniqueOrThrow({
+    where: { companyId: india.company.id },
+  })).accountsPayableId, indiaAcc.AP.id);
+
+  const periodData = { name: 'October 2026 fictional', startDate: '2026-10-01', endDate: '2026-10-31' };
+  const indiaPeriod = await AccountingService.createAccountingPeriod(
+    india.company.id, india.user.id, periodData);
+  const uaePeriod = await AccountingService.createAccountingPeriod(
+    uae.company.id, uae.user.id, periodData);
+  assert.equal(indiaPeriod.status, 'OPEN');
+  assert.equal(uaePeriod.status, 'OPEN');
+  await assert.rejects(
+    AccountingService.createAccountingPeriod(india.company.id, india.user.id, periodData),
+    error => error.code === 'ACCOUNTING_PERIOD_OVERLAP',
+  );
+  assert.equal(await prisma.accountingPeriod.count({ where: { companyId: india.company.id } }), 1);
+
+  function entry(a, amount, suffix) {
+    return { entryDate: '2026-10-20', description: 'Fictional balanced ledger entry ' + suffix,
+      status: 'POSTED', requestId: 'CI-' + tag + '-' + suffix, sourceType: 'MANUAL', sourceId: 'CI-' + suffix,
+      lines: [
+        { accountId: a.BANK.id, debit: amount, credit: '0' },
+        { accountId: a.SALES.id, debit: '0', credit: amount },
+      ],
+    };
+  }
+  const inputIndia = entry(indiaAcc, '70.25', 'IN');
+  const postedIndia = await AccountingService.createJournalEntry(
+    india.company.id, india.user.id, inputIndia);
+  assert.equal(postedIndia.status, 'POSTED');
+  assert.equal(postedIndia.companyId, india.company.id);
+  const repeated = await AccountingService.createJournalEntry(
+    india.company.id, india.user.id, inputIndia);
+  assert.equal(repeated.id, postedIndia.id);
+  assert.equal(repeated.replayed, true);
+  await assert.rejects(
+    AccountingService.createJournalEntry(india.company.id, india.user.id, {
+      ...inputIndia, description: 'Different payload sharing a request ID',
+    }),
+    error => error.code === 'JOURNAL_REQUEST_CONFLICT',
+  );
+  await assert.rejects(
+    AccountingService.createJournalEntry(india.company.id, india.user.id, {
+      ...entry(indiaAcc, '2.00', 'FOREIGN'), lines: [
+        { accountId: uaeAcc.BANK.id, debit: '2.00', credit: '0' },
+        { accountId: indiaAcc.SALES.id, debit: '0', credit: '2.00' },
+      ],
+    }),
+    error => error.code === 'CROSS_COMPANY_OR_INVALID_ACCOUNT',
+  );
+
+  // Closing one tenant's period may not prevent another tenant's posting.
+  await AccountingService.closeAccountingPeriod(india.company.id, india.user.id, indiaPeriod.id);
+  assert.equal((await prisma.accountingPeriod.findUniqueOrThrow({
+    where: { id: indiaPeriod.id },
+  })).status, 'CLOSED');
+  await assert.rejects(
+    AccountingService.createJournalEntry(india.company.id, india.user.id,
+      entry(indiaAcc, '1.00', 'CLOSED')),
+    error => error.code === 'ACCOUNTING_PERIOD_CLOSED',
+  );
+  const postedUae = await AccountingService.createJournalEntry(
+    uae.company.id, uae.user.id, entry(uaeAcc, '12.00', 'AE'));
+  assert.equal(postedUae.status, 'POSTED');
+
+  const companyIds = [...scenarios.values()].map(f => f.company.id);
+  const journals = await prisma.journalEntry.findMany({
+    where: { companyId: { in: companyIds } },
+    include: { lines: { select: { accountId: true, debit: true, credit: true } } },
+  });
+  const audits = await prisma.auditLog.findMany({ where: { companyId: { in: companyIds } } });
+  assert.equal(journals.length, 2, 'Rejected/replayed entries cannot create duplicate journals');
+  const ledger = validateLedgerSnapshot({
+    companies: [...scenarios.values()].map(f => ({ id: f.company.id, currency: f.company.currency })),
+    accounts: await prisma.account.findMany({
+      where: { companyId: { in: companyIds } }, select: { id: true, companyId: true, isGroup: true },
+    }),
+    journals, audits,
+  });
+  assert.equal(ledger.journalCount, 2);
+  assert.equal(ledger.postedCount, 2);
+  assert.deepEqual(ledger.postedTotals.map(x => x.amount).sort(), ['12.00', '70.25']);
+  assert.equal(ledger.postedTotals.find(x => x.companyId === india.company.id).currency, 'INR');
+  assert.equal(ledger.postedTotals.find(x => x.companyId === uae.company.id).currency, 'AED');
+  assert.equal(audits.filter(a => a.event === 'JOURNAL_ENTRY_POSTED' &&
+    a.details?.entityId === postedIndia.id).length, 1, 'Replay must not create another posting audit');
+  assert.equal(await prisma.accountingPeriod.count({
+    where: { companyId: uae.company.id, status: 'OPEN' },
+  }), 1);
+});

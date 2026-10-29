@@ -137,6 +137,35 @@ repins or connect to local/hosted databases. Actual unregistered-company
 browser setup, UI tax display, invoicing/PDF and billing-policy review
 remain outstanding.
 
+## Four-company accounting rehearsal in isolated CI
+
+A separate test, `backend/tests/postgres-accounting-fixtures.test.cjs`,
+runs **only** inside the GitHub Actions disposable PostgreSQL service
+(`127.0.0.1:55432/jaazex_erp_test_ci_acceptance`), following full
+local-address, test-mode and CI marker assertions. It creates four new
+fictional CI-only companies using the in-memory scenario descriptors:
+registered India, UAE VAT, restricted India and unregistered India.
+No real credentials, subscriptions, permission grants or browser sessions
+are created.
+
+The scenario also creates synthetic Chart of Accounts, company account
+mappings, and October 2026 accounting periods for India unregistered and
+UAE tenants. It checks foreign-tenant account rejection, overlapping
+period rejection, balanced/manual journal posting, request-id replay
+without duplicate audit, conflicting request refusal, foreign account
+refusal, closed-period rejection, and unaffected UAE posting. It feeds
+real disposable-PostgreSQL journal and audit data into the existing
+ledger reconciliation contract to verify tenant/currency separation.
+This is **service-level acceptance**, not signed-in accounting UI or
+browser acceptance.
+
+These are **not the fourth protected browser fixture**, and no data
+from this CI scenario may be copied into or used as approval for the
+guarded Stage 2 launcher. The launcher retains 13 migration pins and
+must still refuse 18-migration checkouts before credential loading.
+The company role/permission and tax settings also require dedicated
+future browser scenario review before any actual fixture activation.
+
 ## Commands (only after separate Stage 2 authorization)
 
 Run from `D:\JAAZEX TECHNOLOGIES\Jaazex ERP\Code`. The operator must first provide
