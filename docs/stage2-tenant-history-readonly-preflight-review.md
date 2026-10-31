@@ -24,6 +24,8 @@ Prisma schema or 18 checked-in migration files.
 - **Source review now:** a reviewer can inspect the query logic and compare
   it with schema/migration SQL entirely offline. None of the following
   SQL has been executed, benchmarked or approved for a protected system.
+  Only the separately guarded **disposable CI fixture** can exercise the
+  source-state queries, as described later in this review packet.
 - **Future read-only preflight, if separately authorized:** the owner must
   identify exact target, database/cluster identity, allowed tables and tenant
   scope, least-privilege observer account, UTC window, query time/row/lock
@@ -413,6 +415,35 @@ review must add checks for:
 - Zero unexplained differences on a repeated independent snapshot
   after any separately authorized correction or staged cutover.
   **No automated fixes** may be inferred from a diagnostic count.
+
+
+## Disposable CI-only execution-plan review (never the protected target)
+
+A guarded acceptance test at
+\`backend/tests/ci-stage2-history-preflight-review.test.cjs\` extracts
+**these exact SQL templates** from the Markdown packet and, after
+synthetic fixtures plus exactly 18 checked-in migrations, runs
+\`EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON)\` and SELECT results for
+C01–C04, Q01–Q02, A01, J01–J03, P01, M01–M02. The test runs
+*before* proposed CI-only composite constraints/child company columns.
+It rejects unexpected migration states, changed SQL IDs, missing
+required tables, writable/multi-statement query text and results with
+unexpected shapes; it requires a PostgreSQL **read-only repeatable-read
+transaction**, bounded statement/lock timeout and exactly the
+GitHub Actions localhost \`jaazex_erp_test_ci_acceptance\` connection.
+
+F01 is explicitly **NOT EXECUTED**; its future child columns must be
+absent before the CI-only schema modifications. The CI report contains
+only SQL query IDs, JSON plan node types, execution time for tiny
+fictional records, plan estimates, buffer counts and result row counts
+—not tenant IDs, names, migration hashes, customer records or ledger
+values. These tiny synthetic measurements **cannot** certify index
+strategy, query cost, lock wait, replication impact, or safe execution
+on any real dataset.
+
+Even if this CI check passes, the earlier statement that protected
+historical-data checks remain **UNRUN** is unchanged. A future
+target-specific DBA plan/permissions review is still mandatory.
 
 ## 4. Redacted result and independent sign-off template
 

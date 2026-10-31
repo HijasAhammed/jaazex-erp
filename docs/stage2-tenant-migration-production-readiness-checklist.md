@@ -68,7 +68,7 @@ and no target-specific backup, restore, historical preflight or approval is
 claimed. CI_PASS_ONLY records are evidence of a technical hypothesis, not
 evidence for a protected or hosted environment.
 
-**Historical-data query review packet (UNRUN):** [source-derived PostgreSQL SELECT examples, migration applicability matrix and redacted evidence template](stage2-tenant-history-readonly-preflight-review.md). No protected database was contacted; the examples require separate review and explicit target-scoped read authorization.
+**Historical-data query review packet (UNRUN on any protected or hosted target):** [source-derived PostgreSQL SELECT examples, migration applicability matrix and redacted evidence template](stage2-tenant-history-readonly-preflight-review.md). No protected database was contacted; the examples require separate review and explicit target-scoped read authorization.
 
 ## Pre-execution evidence packet — assemble only after scope authorization
 
