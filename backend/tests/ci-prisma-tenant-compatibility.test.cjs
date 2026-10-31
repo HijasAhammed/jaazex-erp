@@ -912,7 +912,7 @@ test('actual source-to-ledger methods persist candidate nested tenant lines with
   }
 });
 
-test('old canonical Prisma Client cannot write nested children after CI-only NOT NULL cutover', async () => {
+test('legacy Prisma Client nested writes fail after CI-only NOT NULL cutover', async () => {
   // Reproduce mixed-version failure in the ephemeral CI DB only.
   const { randomUUID }=require('node:crypto');
   const { prisma }=require('../dist/config/database');
