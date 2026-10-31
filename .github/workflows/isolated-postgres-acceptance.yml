@@ -111,3 +111,7 @@ jobs:
         # Only temporary DDL in the guarded disposable GitHub PostgreSQL.
         # No Prisma model, protected database, finance policy or migration changes.
         run: node --test --test-concurrency=1 backend/tests/ci-journal-lines-and-mappings-tenant.test.cjs
+      - name: Rehearse expense category and expense-account tenant composite FKs
+        # Only synthetic records and temporary DDL on exact CI localhost Postgres.
+        # No finance posting approval, Prisma migration or protected Stage 2.
+        run: node --test --test-concurrency=1 backend/tests/ci-expense-category-mapping-tenant.test.cjs

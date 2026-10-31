@@ -299,6 +299,36 @@ All protected Stage 2 gates, pending finance policy refusals and
 Render environments remain unchanged. Expense category/account
 mappings are still pending independent database enforcement tests.
 
+## Fifth CI-only rehearsal — expense category/account mapping ownership
+
+The `backend/tests/ci-expense-category-mapping-tenant.test.cjs` regression
+uses the already guarded, disposable GitHub Actions PostgreSQL container
+**after** the existing accounting and quotation suites. It first
+validates existing mapping ownership and ensures supporting
+`expense_categories(id, companyId)` and prior test-only
+`accounts(id, companyId)` unique indexes exist.
+
+Synthetic tenants A/B demonstrate two historical weaknesses:
+a category/account mapping may reference another tenant's expense
+category or chart-of-accounts row with only the original
+single-column foreign keys. The test detects each deliberate
+mismatch using a read-only preflight and restores the fictional row
+before adding/validating **two temporary composite FKs**.
+
+Direct raw SQL foreign-category, foreign-account and company-ID
+reassignment attempts must be rejected by PostgreSQL. Same-tenant
+category/account updates succeed. The experiment preserves the
+existing **category deletion CASCADE** policy for the mapped row,
+the mapped account **RESTRICT** deletion policy, and leaves the
+other tenant's mapping, account, journal and audit data unchanged.
+
+Unlike `quotation_lines` and `journal_lines`, this mapping
+already stores a required `companyId`, so no new tenant column
+is needed. A deployable migration still needs Prisma relation
+compatibility, anomaly preflight, validated DDL/lock review and
+independent approval; this regression neither authorizes nor
+executes any finance posting or protected-hosted operations.
+
 ## Required independent sign-offs
 
 1. Database model + DDL compatibility review, covering original
