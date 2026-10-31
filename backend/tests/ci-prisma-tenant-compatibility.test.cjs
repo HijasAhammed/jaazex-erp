@@ -1529,6 +1529,59 @@ test('CI trigger guard fills legacy child ownership and blocks foreign reference
     assert.deepEqual(await countNull(),[{q:0,j:0}]);
     console.log('Legacy guard parallel old/new writers, hostile parent updates and bounded parent-lock timeout: PASS.');
 
+
+    // DDL rollout lock rehearsal: CREATE TRIGGER acquires a table lock
+    // incompatible with concurrent ROW EXCLUSIVE DML. A test-only probe
+    // uses the already-installed guard function, never a new migration.
+    const probeName='ci_probe_legacy_guard_install';
+    const probeCreate='CREATE TRIGGER '+probeName+
+      ' BEFORE INSERT OR UPDATE ON "quotation_lines" FOR EACH ROW '+
+      'EXECUTE FUNCTION public.ci_legacy_child_tenant_guard()';
+    const probeDrop='DROP TRIGGER '+probeName+' ON "quotation_lines"';
+    const triggerCount=async name=>{
+      const rows=await old.$queryRawUnsafe(
+        'SELECT count(*)::integer AS n FROM pg_trigger '+
+        'WHERE tgname=$1 AND NOT tgisinternal',name);
+      return rows[0].n;
+    };
+    async function expectDdlTimesOutBehindWriter(sql,label){
+      await old.$transaction(async holder=>{
+        const changed=await holder.$executeRawUnsafe(
+          'UPDATE "quotation_lines" SET "description"="description" '+
+          'WHERE "id"=$1',oldQ.lines[0].id);
+        assert.equal(changed,1,'Test fixture must hold a real ROW EXCLUSIVE write lock');
+        let error;
+        try {
+          await modern.$transaction(async contender=>{
+            await contender.$executeRawUnsafe("SET LOCAL lock_timeout = '350ms'");
+            await contender.$executeRawUnsafe(sql);
+          },{timeout:3500,maxWait:2000});
+        } catch(e){error=e;}
+        assert(error,label+' unexpectedly committed during concurrent DML');
+        assert(lockError(error),label+' must fail with PostgreSQL 55P03, got '+
+          String(error?.code)+'/'+String(error?.meta?.code));
+      },{timeout:6000,maxWait:2000});
+    }
+    assert.equal(await triggerCount(probeName),0);
+    await expectDdlTimesOutBehindWriter(probeCreate,'CREATE TRIGGER');
+    assert.equal(await triggerCount(probeName),0,
+      'Timed-out trigger install must not partially persist');
+    await assert.rejects(()=>old.$transaction(async ddl=>{
+      await ddl.$executeRawUnsafe(probeCreate);
+      throw new Error('CI_INTENTIONAL_CREATE_DDL_ROLLBACK');
+    },{timeout:6000}),/CI_INTENTIONAL_CREATE_DDL_ROLLBACK/);
+    assert.equal(await triggerCount(probeName),0,
+      'Failed rollout transaction must roll back trigger creation');
+    await old.$executeRawUnsafe(probeCreate);
+    assert.equal(await triggerCount(probeName),1,
+      'Retry installs a trigger once writer lock is released');
+    await old.$executeRawUnsafe(probeDrop);
+    assert.equal(await triggerCount(probeName),0,
+      'Probe cleanup must remove only the extra test trigger');
+    assert.equal(await triggerCount('ci_legacy_quotation_line_owner'),1,
+      'Original tenant guard must remain installed during probe');
+    console.log('CI-only CREATE TRIGGER lock failure, transactional rollback and retry: PASS.');
+
     // Hard cutover with trigger installed still allows legacy writes.
     await old.$executeRawUnsafe(
       'ALTER TABLE "quotation_lines" ALTER COLUMN "companyId" SET NOT NULL');
@@ -1545,6 +1598,29 @@ test('CI trigger guard fills legacy child ownership and blocks foreign reference
       hardJournal.id))[0].companyId,a.company.id);
     await assert.rejects(()=>quote(old,a,b.product,'HARD-FOREIGN'),errForeign);
 
+
+    // Removal requires an incompatible table-level lock too. A failed
+    // DROP must not silently disable the guard under concurrent writes.
+    const actualQuoteDrop='DROP TRIGGER ci_legacy_quotation_line_owner '+
+      'ON "quotation_lines"';
+    await expectDdlTimesOutBehindWriter(actualQuoteDrop,'DROP TRIGGER');
+    assert.equal(await triggerCount('ci_legacy_quotation_line_owner'),1,
+      'Timed-out DROP must leave the active tenant guard installed');
+    assert.equal(await triggerCount('ci_legacy_journal_line_owner'),1);
+    await assert.rejects(()=>old.$transaction(async ddl=>{
+      await ddl.$executeRawUnsafe(actualQuoteDrop);
+      throw new Error('CI_INTENTIONAL_DROP_DDL_ROLLBACK');
+    },{timeout:6000}),/CI_INTENTIONAL_DROP_DDL_ROLLBACK/);
+    assert.equal(await triggerCount('ci_legacy_quotation_line_owner'),1,
+      'Aborted DROP transaction must restore original guard');
+    const afterFailedDrop=await quote(old,a,a.product,'AFTER-FAILED-DROP');
+    assert.equal((await old.$queryRawUnsafe(
+      'SELECT "companyId" FROM "quotation_lines" WHERE "quotationId"=$1',
+      afterFailedDrop.id))[0].companyId,a.company.id);
+    await old.quotation.delete({where:{id:afterFailedDrop.id}});
+    assert.deepEqual(await countNull(),[{q:0,j:0}]);
+    console.log('CI-only DROP TRIGGER lock failure, transactional rollback and guard retention: PASS.');
+
     // Revert the CI-only guard to demonstrate legacy breakage returns
     // without it; never allow a blind app rollback after NOT NULL cutover.
     await old.$transaction(async tx => {
@@ -1555,6 +1631,12 @@ test('CI trigger guard fills legacy child ownership and blocks foreign reference
       await tx.$executeRawUnsafe(
         'DROP FUNCTION public.ci_legacy_child_tenant_guard()');
     },{timeout:15000});
+    assert.equal(await triggerCount('ci_legacy_quotation_line_owner'),0);
+    assert.equal(await triggerCount('ci_legacy_journal_line_owner'),0);
+    const removedFunction=await old.$queryRawUnsafe(
+      "SELECT count(*)::integer AS n FROM pg_proc WHERE proname=$1",
+      'ci_legacy_child_tenant_guard');
+    assert.equal(removedFunction[0].n,0,'CI-only guard function must be removed');
     await assert.rejects(()=>quote(old,a,a.product,'NO-GUARD'),
       e=>/P2011|23502|Null constraint|null value|not-null/i.test(
         String(e?.code)+' '+String(e?.message)+' '+String(e?.meta?.message)));

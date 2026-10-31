@@ -653,6 +653,36 @@ full parent deletion/rewriting semantics, performance SLOs or a
 production runbook. Lock waits introduce potential latency and
 deadlocks; explicit operator gating and target-data review remain
 mandatory before any production change.
+## Online DDL install/removal under active writes — isolated CI rehearsal
+
+The existing disposable PostgreSQL CI tenant-trigger test now also
+simulates **active DML versus trigger DDL** in two separate Prisma
+connections. One transaction updates an existing quotation line,
+holding a real table `ROW EXCLUSIVE` lock. Another transaction sets
+`SET LOCAL lock_timeout='350ms'` before attempting a temporary
+`CREATE TRIGGER`, which must fail with lock timeout rather than
+half-install. It then verifies no trigger survived, deliberately
+aborts a subsequent successful CREATE transaction and verifies DDL
+rollback, and finally retries a valid CREATE after the writer commits.
+That temporary probe is removed, with original guard still active.
+
+The DROP rehearsal similarly holds a real line write transaction
+while a different connection tries to drop the *actual* CI tenant
+guard trigger. A bounded lock timeout must preserve both quotation
+and journal guards; an intentionally aborted successful DROP must
+also roll back. A subsequent legitimate old-client write demonstrates
+the restored guard continues populating the correct company ID.
+After NOT NULL is restored, normal CI cleanup removes both guards
+and their temporary function; catalog queries prove removal, while
+the existing old-client negative test proves it can no longer write
+under the stricter schema.
+
+**Operational interpretation:** A timeout/failure in trigger DDL
+must be treated as **not applied**, with catalog verification before
+retry. A deployment runbook must never combine a half-applied nullable
+cutover and unguarded legacy writes. This is a two-session synthetic
+CI lock trial, **not** a production load test, downtime estimate,
+recovery approval or authorization to migrate protected databases.
 ## Required independent sign-offs
 
 1. Database model + DDL compatibility review, covering original

@@ -147,8 +147,9 @@ jobs:
         # Verifies legacy null writes, candidate ownership, hostile old write
         # and backfill constraints. No protected data or hosted migrations.
         run: node --test --test-name-pattern="nullable mixed-version phase" backend/tests/ci-prisma-tenant-compatibility.test.cjs
-      - name: Rehearse legacy tenant guard concurrent writers parent locks and cutover
-        # Final ephemeral-only guard: old/new parallel writes, parent key-change
-        # refusal, separate-session row lock timeouts and cutover behavior.
+      - name: Rehearse guarded trigger DDL install rollback lock failures and cutover
+        # Last disposable-only trial: old/new writers, trigger CREATE/DROP
+        # under simultaneous DML, bounded 55P03 lock timeouts, DDL rollback,
+        # retry and verified guard removal after NOT NULL cutover.
         # Uses fictional records + temporary triggers; no protected DB/migration.
         run: node --test --test-name-pattern="CI trigger guard fills legacy child ownership" backend/tests/ci-prisma-tenant-compatibility.test.cjs
