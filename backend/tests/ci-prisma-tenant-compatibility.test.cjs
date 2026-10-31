@@ -773,12 +773,19 @@ test('actual source-to-ledger methods persist candidate nested tenant lines with
       where:{sourceType:{in:sourceTypes}},select:{id:true},
     });
     const seen=new Set(before.map(j=>j.id));
+    // Node's outer test runner exports NODE_TEST_CONTEXT for test workers.
+    // A nested node --test MUST start clean, or it can silently do no work.
+    const childEnv={...process.env};
+    delete childEnv.NODE_TEST_CONTEXT;
     const out=execFileSync(process.execPath,[
       '--require',preload,'--test','--test-concurrency=1',
       'backend/tests/postgres-ledger-source-posting.test.cjs',
-    ],{cwd:process.cwd(),env:process.env,encoding:'utf8',timeout:180000,
+    ],{cwd:process.cwd(),env:childEnv,encoding:'utf8',timeout:180000,
       stdio:['ignore','pipe','pipe']});
-    assert.match(out,/# fail 0|# pass 1/);
+    assert.match(out,/# tests? 1\b|# pass 1\b/,
+      'The isolated source-posting child must execute its actual test');
+    assert.match(out,/# fail 0\b/,
+      'The existing source-posting test must finish with zero failures');
     const after=await prisma.journalEntry.findMany({
       where:{sourceType:{in:sourceTypes}},
       select:{id:true,companyId:true,sourceType:true,status:true,totalDebit:true,totalCredit:true},
