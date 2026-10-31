@@ -123,3 +123,7 @@ jobs:
         # Only synthetic records and temporary DDL on exact CI localhost Postgres.
         # No finance posting approval, Prisma migration or protected Stage 2.
         run: node --test --test-concurrency=1 backend/tests/ci-expense-category-mapping-tenant.test.cjs
+      - name: Verify runtime shadow Prisma nested tenant propagation on disposable PostgreSQL
+        # After all CI-only composite FKs, generate alternate Client only in temp.
+        # Synthetic two-tenant writes, no protected database or canonical migration.
+        run: node --test --test-name-pattern="runtime shadow Prisma Client" backend/tests/ci-prisma-tenant-compatibility.test.cjs

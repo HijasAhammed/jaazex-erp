@@ -258,3 +258,199 @@ test('generated shadow Client type-checks candidate writes without changing app 
     }
   }
 });
+
+test('runtime shadow Prisma Client persists nested child tenant from parent on disposable PostgreSQL', async () => {
+  // Must run AFTER previous CI-only quotation and accounting backfills/FKs.
+  // No DDL and no hosted/protected access in this step.
+  const { randomUUID } = require('node:crypto');
+  const { prisma } = require('../dist/config/database');
+  const keys = await prisma.$queryRawUnsafe(
+    "SELECT conname, convalidated FROM pg_constraint WHERE conname IN (" +
+    "'ci_line_quote_tenant_fkey','ci_line_product_tenant_fkey'," +
+    "'ci_jline_journal_tenant_fkey','ci_jline_account_tenant_fkey')");
+  assert.equal(keys.length, 4, 'Four preceding CI-only line composite FKs required');
+  assert(keys.every(x => x.convalidated === true), 'CI-only FKs must be validated');
+  const identityColumns = await prisma.$queryRawUnsafe(
+    "SELECT c.relname, a.attnotnull FROM pg_attribute a " +
+    "JOIN pg_class c ON c.oid=a.attrelid " +
+    "WHERE c.relname IN ('quotation_lines','journal_lines') AND a.attname='companyId'");
+  assert.equal(identityColumns.length, 2);
+  assert(identityColumns.every(x => x.attnotnull), 'Both child company IDs must be NOT NULL');
+
+  const canonicalPath = path.resolve('backend/prisma/schema.prisma');
+  const originalSchema = fs.readFileSync(canonicalPath, 'utf8');
+  const dir = fs.mkdtempSync(path.join(path.resolve('backend'), '.ci-shadow-prisma-runtime-'));
+  let shadow;
+  try {
+    const schemaPath = path.join(dir, 'schema.prisma');
+    const outputPath = path.join(dir, 'generated-client');
+    const generator = '  provider = "prisma-client-js"';
+    let candidate = buildCandidateSchema();
+    assert.equal(candidate.split(generator).length, 2);
+    candidate = candidate.replace(generator, generator + '\n  output = ' +
+      JSON.stringify(outputPath.replaceAll('\\', '/')));
+    fs.writeFileSync(schemaPath, candidate);
+    execFileSync(path.resolve('node_modules/.bin/prisma'),
+      ['generate', '--schema', schemaPath], {
+        env: process.env, encoding: 'utf8', timeout: 120000,
+        stdio: ['ignore','pipe','pipe'],
+      });
+    const { PrismaClient } = require(outputPath);
+    shadow = new PrismaClient({ datasources: { db: { url: process.env.TEST_DATABASE_URL } } });
+    await shadow.$connect();
+    const tag = randomUUID().replaceAll('-', '').toUpperCase();
+    const role = await prisma.role.create({ data: {
+      name: 'CI_SHADOW_RUNTIME_' + tag, isSystem: false,
+    } });
+    async function fixture(which) {
+      const company = await prisma.company.create({ data: {
+        companyCode: 'CI-SHADOW-' + which + '-' + tag,
+        name: 'Fictional nested Prisma tenant ' + which,
+        country: 'INDIA', currency: 'INR', status: 'ACTIVE',
+      } });
+      const user = await prisma.user.create({ data: {
+        companyId: company.id, roleId: role.id,
+        email: 'ci-shadow-' + which + '-' + tag.toLowerCase() + '@ci.invalid',
+        fullName: 'Fictional nested writer ' + which,
+        passwordHash: 'CI_NON_LOGIN_FIXTURE', status: 'ACTIVE',
+      } });
+      const customer = await prisma.customer.create({ data: {
+        companyId: company.id, customerCode: 'CI-SH-C-' + which + '-' + tag,
+        name: 'Fictional nested customer ' + which, currency: 'INR', country: 'INDIA',
+      } });
+      const category = await prisma.productCategory.create({ data: {
+        companyId: company.id, code: 'CI-SH-P', name: 'Fictional product category',
+      } });
+      const unit = await prisma.unitOfMeasure.create({ data: {
+        companyId: company.id, code: 'PCS', name: 'Pieces', symbol: 'pcs',
+      } });
+      const product = await prisma.product.create({ data: {
+        companyId: company.id, categoryId: category.id, unitId: unit.id,
+        sku: 'CI-SH-P-' + which + '-' + tag,
+        name: 'Fictional nested product ' + which,
+        currency: 'INR', productType: 'GOODS', isStockTracked: false,
+      } });
+      const debit = await prisma.account.create({ data: {
+        companyId: company.id, code: 'SH' + which + 'D' + tag.slice(0, 14),
+        name: 'Fictional debit account ' + which, type: 'ASSET', isGroup: false,
+      } });
+      const credit = await prisma.account.create({ data: {
+        companyId: company.id, code: 'SH' + which + 'C' + tag.slice(0, 14),
+        name: 'Fictional credit account ' + which, type: 'INCOME', isGroup: false,
+      } });
+      return { company, user, customer, product, debit, credit };
+    }
+    const a = await fixture('A'), b = await fixture('B');
+
+    // Quotation creation: no child companyId; Prisma must persist its parent.
+    const q = await shadow.quotation.create({ data: {
+      companyId: a.company.id, quotationNumber: 'CI-SH-Q-' + tag,
+      customerId: a.customer.id, createdByUserId: a.user.id,
+      status: 'DRAFT', currency: 'INR', subtotal: '10.00', totalAmount: '10.00',
+      lines: { create: [{
+        productId: a.product.id, quantity: '1.0000',
+        unitPrice: '10.00', lineTotal: '10.00',
+      }] },
+    }, include: { lines: true } });
+    assert.equal(q.lines.length, 1);
+    assert.equal(q.lines[0].companyId, a.company.id, 'Quotation nested create tenant');
+    const firstQLineId = q.lines[0].id;
+
+    // Quotation replacement mirrors the current parent-owned nested update.
+    const qUpdated = await shadow.quotation.update({
+      where: { id: q.id }, data: {
+        subtotal: '20.00', totalAmount: '20.00',
+        lines: { deleteMany: {}, create: [{
+          productId: a.product.id, quantity: '2.0000',
+          unitPrice: '10.00', lineTotal: '20.00',
+        }] },
+      }, include: { lines: true },
+    });
+    assert.equal(qUpdated.lines.length, 1);
+    assert.notEqual(qUpdated.lines[0].id, firstQLineId);
+    assert.equal(qUpdated.lines[0].companyId, a.company.id);
+    assert.equal(qUpdated.lines[0].lineTotal.toFixed(2), '20.00');
+
+    const preQuote = await prisma.$queryRawUnsafe(
+      'SELECT count(*)::integer AS n FROM "quotation_lines" WHERE "quotationId"=$1', q.id);
+    await assert.rejects(
+      () => shadow.quotation.update({ where: { id: q.id }, data: {
+        lines: { create: [{
+          productId: b.product.id, quantity: '1.0000',
+          unitPrice: '1.00', lineTotal: '1.00',
+        }] },
+      } }),
+      err => /P2003|23503|foreign key constraint/i.test(String(err?.code) + ' ' +
+        String(err?.meta?.code) + ' ' + String(err?.meta?.message || err?.message)),
+      'Cross-tenant nested product must fail');
+    assert.equal((await prisma.$queryRawUnsafe(
+      'SELECT count(*)::integer AS n FROM "quotation_lines" WHERE "quotationId"=$1', q.id))[0].n,
+    preQuote[0].n, 'Rejected quotation line must not persist');
+
+    // Journal creation and draft replacement: amounts stay balanced.
+    const journal = await shadow.journalEntry.create({ data: {
+      companyId: a.company.id, entryNumber: 'CI-SH-J-' + tag,
+      entryDate: new Date('2026-10-20T00:00:00.000Z'),
+      status: 'DRAFT', currency: 'INR',
+      description: 'Fictional nested journal for CI',
+      totalDebit: '10.00', totalCredit: '10.00', createdById: a.user.id,
+      lines: { create: [
+        { accountId: a.debit.id, debit: '10.00', credit: '0.00' },
+        { accountId: a.credit.id, debit: '0.00', credit: '10.00' },
+      ] },
+    }, include: { lines: true } });
+    assert.equal(journal.lines.length, 2);
+    assert(journal.lines.every(x => x.companyId === a.company.id));
+    const originalLineIds = new Set(journal.lines.map(x => x.id));
+    const changed = await shadow.journalEntry.update({ where: { id: journal.id },
+      data: { totalDebit: '15.00', totalCredit: '15.00',
+        lines: { deleteMany: {}, create: [
+          { accountId: a.debit.id, debit: '15.00', credit: '0.00' },
+          { accountId: a.credit.id, debit: '0.00', credit: '15.00' },
+        ] },
+      }, include: { lines: true },
+    });
+    assert.equal(changed.lines.length, 2);
+    assert(changed.lines.every(x => x.companyId === a.company.id &&
+      !originalLineIds.has(x.id)));
+    assert.equal(changed.totalDebit.toFixed(2), '15.00');
+    assert.equal(changed.totalCredit.toFixed(2), '15.00');
+
+    await assert.rejects(
+      () => shadow.journalEntry.update({ where: { id: journal.id }, data: {
+        lines: { create: [{
+          accountId: b.debit.id, debit: '1.00', credit: '0.00',
+        }] },
+      } }),
+      err => /P2003|23503|foreign key constraint/i.test(String(err?.code) + ' ' +
+        String(err?.meta?.code) + ' ' + String(err?.meta?.message || err?.message)),
+      'Cross-tenant nested journal account must fail');
+
+    const storedQ = await prisma.$queryRawUnsafe(
+      'SELECT "companyId","productId","lineTotal"::text AS total FROM "quotation_lines" ' +
+      'WHERE "quotationId"=$1', q.id);
+    assert.equal(storedQ.length, 1);
+    assert.equal(storedQ[0].companyId, a.company.id);
+    assert.equal(storedQ[0].productId, a.product.id);
+    assert.equal(storedQ[0].total, '20.00');
+    const storedJ = await prisma.$queryRawUnsafe(
+      'SELECT "companyId","accountId",debit::text AS debit,credit::text AS credit ' +
+      'FROM "journal_lines" WHERE "journalEntryId"=$1', journal.id);
+    assert.equal(storedJ.length, 2);
+    assert(storedJ.every(x => x.companyId === a.company.id));
+    assert.equal(storedJ.reduce((s,x) => s + Number(x.debit), 0), 15);
+    assert.equal(storedJ.reduce((s,x) => s + Number(x.credit), 0), 15);
+    assert.equal(await prisma.journalEntry.count({ where: { companyId: b.company.id } }), 0);
+    assert.equal(await prisma.quotation.count({ where: { companyId: b.company.id } }), 0);
+    assert.equal(await prisma.auditLog.count({
+      where: { companyId: { in: [a.company.id, b.company.id] } },
+    }), 0);
+    console.log('Shadow Prisma parent-owned nested quotation and journal writes: PostgreSQL verified.');
+  } finally {
+    if (shadow) await shadow.$disconnect();
+    fs.rmSync(dir, { recursive: true, force: true });
+    assert.equal(fs.readFileSync(canonicalPath, 'utf8'), originalSchema,
+      'Canonical Prisma schema must remain unchanged');
+    await prisma.$disconnect();
+  }
+});

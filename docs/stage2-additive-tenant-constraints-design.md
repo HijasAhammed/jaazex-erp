@@ -413,6 +413,35 @@ The nullable converted-sales-order FK, multi-phase rollout, live
 backfill and historical-migration checkpoints still need independent
 review and approval.
 
+## Disposable PostgreSQL runtime trial — Prisma parent-owned nested lines
+
+A new isolated GitHub Actions acceptance step runs **after** all the
+existing ephemeral-only quotation and accounting composite FK tests.
+It invokes `ci-prisma-tenant-compatibility.test.cjs` with the
+`runtime shadow Prisma Client` test name pattern. Guarded to
+`127.0.0.1:55432/jaazex_erp_test_ci_acceptance` and exact CI flags,
+it first requires four validated composite child FKs and NOT NULL
+`companyId` on both child tables.
+
+The test generates an alternate full-project Prisma Client into an
+OS temporary directory (never overwriting the real `@prisma/client`).
+It creates two fictional tenant companies and related customer,
+product, user and ledger accounts, then uses the **candidate Prisma
+Client** to create and replace nested quotation and journal lines
+with no explicit child `companyId`. It verifies the actual
+PostgreSQL child columns match the owning parent, line amounts and
+draft journal balance survive nested replacement, and cross-company
+product/account references are rejected without extra lines or
+cross-tenant journal/audit drift.
+
+**Limited evidence, not a rollout:** this is a generated alternate
+Client talking only to the disposable PostgreSQL after CI-only DDL.
+It does not exercise the complete eight production service
+implementations, concurrency, real financial posting, historical
+multi-phase rollout or schema lock/rollback behavior. Schema,
+services, original migrations, protected Stage 2 launcher, finance
+gates, Render and hosted database remain unchanged.
+
 ## Required independent sign-offs
 
 1. Database model + DDL compatibility review, covering original
