@@ -73,6 +73,8 @@ inspection. A company-scoped sequence/key such as
 `(companyId, quotationNumber)` is **not** interchangeable with the
 required unique pair `(id, companyId)`.
 
+**Reviewer-only preflight SQL and evidence checklist:** [historical tenant-data query review packet](stage2-tenant-history-readonly-preflight-review.md). It contains examples only, not permission to run queries against protected databases.
+
 ## Preflight evidence to require before any DDL
 
 Run catalog/data checks only against a separately authorized disposable
