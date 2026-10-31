@@ -82,6 +82,10 @@ jobs:
         # Full-project schema copy in OS temp; no Prisma generate, db push, or DDL.
         # Enumerates the two quote and six journal nested line writers.
         run: node --test backend/tests/ci-prisma-tenant-compatibility.test.cjs
+      - name: Generate isolated shadow Prisma Client and type-check eight nested writers
+        # Generates ONLY to disposable backend/.ci-shadow-prisma-types-*;
+        # no normal Client overwrite, Prisma migration, DB push or hosted writes.
+        run: node --test --test-name-pattern="generated shadow Client" backend/tests/ci-prisma-tenant-compatibility.test.cjs
       - name: Apply checked-in migrations ONLY to ephemeral local container
         run: ./node_modules/.bin/prisma migrate deploy --schema=backend/prisma/schema.prisma
       - name: Verify tenant isolation and rollback on a fresh database

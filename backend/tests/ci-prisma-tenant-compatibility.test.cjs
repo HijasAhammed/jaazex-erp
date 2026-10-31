@@ -72,7 +72,7 @@ test('canonical Prisma + service writer inventory makes current rollout blockers
   }
 });
 
-test('a temporary full-project composite-line/mapping Prisma schema validates offline', () => {
+function buildCandidateSchema() {
   let candidate = fs.readFileSync('backend/prisma/schema.prisma', 'utf8');
   for (const name of ['Quotation', 'Product', 'JournalEntry', 'Account']) {
     candidate = updateModel(candidate, name, body => addParentKey(body, name));
@@ -128,6 +128,11 @@ test('a temporary full-project composite-line/mapping Prisma schema validates of
       'expense mapping account');
     return body;
   });
+  return candidate;
+}
+
+test('a temporary full-project composite-line/mapping Prisma schema validates offline', () => {
+  const candidate = buildCandidateSchema();
   // The nullable convertedSalesOrderId relationship is deliberately
   // UNCHANGED: Prisma alone cannot prove PostgreSQL 16's column-specific
   // ON DELETE SET NULL ("convertedSalesOrderId") semantics. Manual SQL
@@ -144,5 +149,99 @@ test('a temporary full-project composite-line/mapping Prisma schema validates of
     console.log('Shadow Prisma candidate syntax: VALID. No migration or client generation.');
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('generated shadow Client type-checks candidate writes without changing app Client', () => {
+  // Build a disposable full-project client, not the normal @prisma/client.
+  // Source write paths and the canonical schema are never edited.
+  const canonicalPath = path.resolve('backend/prisma/schema.prisma');
+  const quotePath = path.resolve('backend/src/services/quotation.service.ts');
+  const journalPath = path.resolve('backend/src/services/accounting.service.ts');
+  const original = [canonicalPath, quotePath, journalPath].map(f => fs.readFileSync(f, 'utf8'));
+  const dir = fs.mkdtempSync(path.join(path.resolve('backend'), '.ci-shadow-prisma-types-'));
+  try {
+    const schemaPath = path.join(dir, 'schema.prisma');
+    const outputPath = path.join(dir, 'generated-client');
+    const generator = '  provider = "prisma-client-js"';
+    let candidate = buildCandidateSchema();
+    assert.equal(candidate.split(generator).length, 2);
+    candidate = candidate.replace(generator,
+      generator + '\n  output = ' + JSON.stringify(outputPath.replaceAll('\\', '/')));
+    fs.writeFileSync(schemaPath, candidate);
+    const prismaCli = path.resolve('node_modules/.bin/prisma');
+    execFileSync(prismaCli, ['generate', '--schema', schemaPath], {
+      env: process.env, encoding: 'utf8', timeout: 120000,
+      stdio: ['ignore', 'pipe', 'pipe'],
+    });
+    assert(fs.existsSync(path.join(outputPath, 'index.d.ts')),
+      'Shadow Prisma generate must produce its own typed Client');
+
+    // These examples mimic the two quotation and six journal call sites,
+    // but use ONLY generated candidate types. They do not execute writes.
+    const typeFixture = [
+      "import type { Prisma } from './generated-client';",
+      "const companyId = 'CI-TYPE-COMPANY';",
+      "const quotationLine = (productId: string): Prisma.QuotationLineUncheckedCreateWithoutQuotationInput => ({",
+      "  companyId, productId, quantity: '1.0000', unitPrice: '10.00', lineTotal: '10.00',",
+      "});",
+      "const journalLine = (accountId: string): Prisma.JournalLineUncheckedCreateWithoutJournalEntryInput => ({",
+      "  companyId, accountId, debit: '10.00', credit: '0.00',",
+      "});",
+      "// QuotationService.createQuotation: nested line create with required tenant",
+      "const quotationCreate: Prisma.QuotationUncheckedCreateInput = {",
+      "  companyId, quotationNumber: 'CI-Q', customerId: 'C', createdByUserId: 'U',",
+      "  lines: { create: [quotationLine('P')] },",
+      "};",
+      "// QuotationService.updateQuotation: replacement line creation",
+      "const quotationUpdate: Prisma.QuotationUncheckedUpdateInput = {",
+      "  lines: { create: [quotationLine('P')] },",
+      "};",
+      "// AccountingService.createJournalEntry: manual journal lines",
+      "const manualJournal: Prisma.JournalEntryUncheckedCreateInput = {",
+      "  companyId, entryNumber: 'CI-J', entryDate: new Date(), createdById: 'U',",
+      "  description: 'CI manual journal', lines: { create: [journalLine('A')] },",
+      "};",
+      "// AccountingService.updateJournalEntry: replacement journal lines",
+      "const manualUpdate: Prisma.JournalEntryUncheckedUpdateInput = {",
+      "  lines: { create: [journalLine('A')] },",
+      "};",
+      "// Four source-to-ledger posting paths use the same generated nested type",
+      "const postSalesInvoice: Prisma.JournalEntryUncheckedCreateInput = manualJournal;",
+      "const postCustomerPayment: Prisma.JournalEntryUncheckedCreateInput = manualJournal;",
+      "const postSupplierBill: Prisma.JournalEntryUncheckedCreateInput = manualJournal;",
+      "const postSupplierPayment: Prisma.JournalEntryUncheckedCreateInput = manualJournal;",
+      "void [quotationCreate, quotationUpdate, manualJournal, manualUpdate,",
+      "  postSalesInvoice, postCustomerPayment, postSupplierBill, postSupplierPayment];",
+      "",
+    ].join('\n');
+    const tsFile = path.join(dir, 'typed-line-writers.ts');
+    fs.writeFileSync(tsFile, typeFixture);
+    const ts = require('typescript');
+    const program = ts.createProgram([tsFile], {
+      target: ts.ScriptTarget.ES2022,
+      module: ts.ModuleKind.CommonJS,
+      moduleResolution: ts.ModuleResolutionKind.Node10,
+      esModuleInterop: true,
+      strict: true,
+      noEmit: true,
+      skipLibCheck: true,
+      types: ['node'],
+    });
+    const diagnostics = ts.getPreEmitDiagnostics(program);
+    const errors = ts.formatDiagnosticsWithColorAndContext(diagnostics, {
+      getCurrentDirectory: () => process.cwd(),
+      getCanonicalFileName: f => f,
+      getNewLine: () => '\n',
+    });
+    assert.equal(diagnostics.length, 0,
+      'Shadow generated-client nested line writer types failed:\n' + errors);
+    console.log('Shadow generated Prisma Client: 2 quotation + 6 journal representative writes TYPE-CHECK.');
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+    for (let i=0; i<original.length; i++) {
+      assert.equal(fs.readFileSync([canonicalPath, quotePath, journalPath][i], 'utf8'),
+        original[i], 'Temporary type probe must not alter canonical code');
+    }
   }
 });

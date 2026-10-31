@@ -381,6 +381,30 @@ Do not replace it with Prisma's blanket composite `SetNull`,
 which could also null mandatory tenant `companyId`. No migration
 history, protected pin, Render deployment or finance policy changes.
 
+## Disposable generated Prisma Client type evidence
+
+An additional CI-only test in
+`backend/tests/ci-prisma-tenant-compatibility.test.cjs`
+generates the candidate full-project Prisma Client inside a temporary
+`backend/.ci-shadow-prisma-types-*` directory on the GitHub Actions
+runner, then type-checks a standalone TypeScript fixture with the
+generated Client types. It covers the two quotation nested line-write
+payloads and six accounting journal-line writer payloads using
+explicit company identity. The temp Client and test source are
+deleted after the check. The canonical Prisma schema, normal
+`@prisma/client`, eight real writer implementations and migrations
+are not modified.
+
+**Interpretation:** Passing this test means representative typed
+nested-create payloads compile against a generated *candidate* Client.
+It does **not** mean the entire app compiles with the candidate Client
+or that services actually write successfully to PostgreSQL after a
+new migration. Existing runtime services remain unchanged. Generated
+typing is a separate readiness gate, not a deployment authorization.
+The nullable converted-sales-order FK, multi-phase rollout, live
+backfill and historical-migration checkpoints still need independent
+review and approval.
+
 ## Required independent sign-offs
 
 1. Database model + DDL compatibility review, covering original
