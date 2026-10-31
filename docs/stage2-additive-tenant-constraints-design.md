@@ -559,6 +559,45 @@ column-scoped ON DELETE SET NULL must receive Prisma and runtime review.
 Blanket composite SetNull risks nullifying mandatory companyId.
 
 These are proposed steps and open sign-offs, NOT an approved migration.
+## PostgreSQL 16 nullable composite FK catalog and Prisma round-trip probe
+
+The disposable quotation FK rehearsal now verifies the live PostgreSQL
+`pg_constraint.confdelsetcols` column subset for
+`ci_quote_converted_order_company_fkey` is **exactly**
+`convertedSalesOrderId`, with `confdeltype='n'`. The existing deletion
+test verifies the linked sales order can be deleted while quotation
+`companyId` survives. This is PostgreSQL behavior, not proof that Prisma
+can recreate or preserve the same constraint during a migration.
+
+A separate end-of-acceptance read-only `prisma db pull --print` probe
+introspects the CI-only schema into a temporary file, retaining the
+canonical Prisma schema untouched. The test checks the composite
+relation and `SetNull` action are visible in the result, but warns
+that Prisma relation syntax has no independent property for PostgreSQL
+column-specific `ON DELETE SET NULL` target columns. Automatically
+generating a Prisma migration from that representation is **blocked**
+until a reviewed, explicit SQL constraint is preserved and diff-tested.
+
+## Nullable old/new Prisma coexistence — disposable test
+
+The final CI-only acceptance step temporarily drops only the new
+NOT NULL attributes from quotation and journal line company columns
+in its guarded ephemeral database; it does **not** alter protected
+Stage 2, canonical Prisma, migration history or Render. It creates
+fictional records with the real OLD generated client (children have
+NULL companyId), then with the generated composite-relationship client
+(children carry the parent tenant). With ordinary PostgreSQL
+`MATCH SIMPLE`, a cross-tenant product referenced by a legacy child
+whose company field is NULL can bypass the composite FK. A parent-led
+backfill correctly fails on that hostile row; removing the bad fixture
+then backfilling legitimate rows succeeds, and only then does the test
+restore NOT NULL and prove old-client nested writes fail again.
+
+**Rollout conclusion:** Merely adding nullable tenant columns and a
+composite FK DOES NOT make mixed-version traffic tenant-safe. Explicit
+write compatibility/DB enforcement, ongoing orphan/mismatch scans and
+an owner-approved old-worker drain are prerequisites for any final
+NOT NULL cutover. All tests use fictional CI data, not hosted records.
 ## Required independent sign-offs
 
 1. Database model + DDL compatibility review, covering original

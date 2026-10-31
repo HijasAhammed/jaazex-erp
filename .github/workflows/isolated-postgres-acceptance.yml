@@ -138,3 +138,12 @@ jobs:
       - name: Assert old Prisma nested writes fail after hypothetical hard cutover
         # Negative mixed-version gate: ephemeral CI only, no live schema change.
         run: node --test --test-name-pattern="legacy Prisma Client nested writes fail" backend/tests/ci-prisma-tenant-compatibility.test.cjs
+      - name: Probe nullable composite converted-order FK through Prisma db pull without schema changes
+        # Read-only introspection into disposable temp schema after CI-only constraints.
+        # Output is not used to migrate, push or overwrite canonical Prisma files.
+        run: node --test --test-name-pattern="introspect PostgreSQL column-specific" backend/tests/ci-prisma-tenant-compatibility.test.cjs
+      - name: Rehearse nullable mixed-version client writes and parent backfill on disposable PostgreSQL
+        # End-of-job ephemeral-only DDL: DROP and restore child NOT NULL.
+        # Verifies legacy null writes, candidate ownership, hostile old write
+        # and backfill constraints. No protected data or hosted migrations.
+        run: node --test --test-name-pattern="nullable mixed-version phase" backend/tests/ci-prisma-tenant-compatibility.test.cjs

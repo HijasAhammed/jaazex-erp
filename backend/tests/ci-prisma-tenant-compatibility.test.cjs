@@ -983,3 +983,229 @@ test('legacy Prisma Client nested writes fail after CI-only NOT NULL cutover', a
     console.log('Old Prisma Client confirmed incompatible with child companyId NOT NULL cutover.');
   } finally {await prisma.$disconnect();}
 });
+
+test('introspect PostgreSQL column-specific nullable conversion FK into temp Prisma schema', async () => {
+  // Introspection is READ-ONLY and outputs only to an ephemeral schema,
+  // never to the checked-in canonical Prisma models.
+  const { prisma } = require('../dist/config/database');
+  const dir=fs.mkdtempSync(path.join(path.resolve('backend'),'.ci-nullable-fk-introspect-'));
+  const canonical=fs.readFileSync('backend/prisma/schema.prisma','utf8');
+  try {
+    const fks=await prisma.$queryRawUnsafe(
+      'SELECT conname, pg_get_constraintdef(oid) AS definition, confdeltype AS action '+
+      'FROM pg_constraint WHERE conname=$1','ci_quote_converted_order_company_fkey');
+    assert.equal(fks.length,1,'Parent FK must already have been rehearsed');
+    assert.equal(fks[0].action,'n');
+    assert.match(fks[0].definition,/ON DELETE SET NULL \("convertedSalesOrderId"\)/);
+    const schemaPath=path.join(dir,'schema.prisma');
+    fs.writeFileSync(schemaPath,
+      'datasource db {\n  provider = "postgresql"\n  url = env("DATABASE_URL")\n}\n'+
+      'generator client {\n  provider = "prisma-client-js"\n}\n');
+    const introspected=execFileSync(path.resolve('node_modules/.bin/prisma'),
+      ['db','pull','--schema',schemaPath,'--print'],{
+        env:process.env,encoding:'utf8',timeout:120000,stdio:['ignore','pipe','pipe'],
+      });
+    assert.match(introspected,/model (?:Quotation|quotations)\s*\{/);
+    assert.match(introspected,/convertedSalesOrderId/);
+    // Prisma's relation notation has an onDelete action but no PostgreSQL
+    // SET NULL target-column-list syntax. Do not use db push/migrate to
+    // recreate this constraint without a separately verified SQL plan.
+    const lines=introspected.split('\n');
+    const candidate=lines.filter(l=>l.includes('convertedSalesOrderId') &&
+      l.includes('@relation'));
+    assert(candidate.length>=1,'Introspection must report converted-order relation');
+    const relation=candidate.join('\n');
+    assert.match(relation,/companyId/,'FK must have both composite scalar columns');
+    assert.match(relation,/onDelete:\s*SetNull/,'Introspection must expose SET NULL action');
+    console.log('Prisma introspected composite converted-order FK: '+relation.slice(0,350));
+    console.log('DO NOT generate migration from this relation: Prisma lacks column-only SET NULL target notation.');
+  } finally {
+    fs.rmSync(dir,{recursive:true,force:true});
+    assert.equal(fs.readFileSync('backend/prisma/schema.prisma','utf8'),canonical);
+    await prisma.$disconnect();
+  }
+});
+
+
+test('nullable mixed-version phase needs parent-based backfill and old-writer drain', async () => {
+  // This exercises a PROPOSED compatibility phase only in exact guarded CI
+  // localhost PostgreSQL, then re-enforces NOT NULL in that disposable DB.
+  const {randomUUID}=require('node:crypto');
+  const {prisma: old}=require('../dist/config/database');
+  const originalSchema=fs.readFileSync('backend/prisma/schema.prisma','utf8');
+  const dir=fs.mkdtempSync(path.join(path.resolve('backend'),'.ci-nullable-transition-'));
+  let modern;
+  try {
+    const fks=await old.$queryRawUnsafe(
+      "SELECT conname,convalidated FROM pg_constraint WHERE conname IN ("+
+      "'ci_line_quote_tenant_fkey','ci_line_product_tenant_fkey',"+
+      "'ci_jline_journal_tenant_fkey','ci_jline_account_tenant_fkey')");
+    assert.equal(fks.length,4);
+    assert(fks.every(f=>f.convalidated));
+    const gen='  provider = "prisma-client-js"';
+    const candidate=buildCandidateSchema();
+    assert.equal(candidate.split(gen).length,2);
+    const schemaPath=path.join(dir,'schema.prisma');
+    const outputPath=path.join(dir,'client');
+    fs.writeFileSync(schemaPath,candidate.replace(gen,
+      gen+'\n  output = '+JSON.stringify(outputPath.replaceAll('\\','/'))));
+    execFileSync(path.resolve('node_modules/.bin/prisma'),
+      ['generate','--schema',schemaPath],{
+        env:process.env,encoding:'utf8',timeout:120000,stdio:['ignore','pipe','pipe'],
+      });
+    const {PrismaClient}=require(outputPath);
+    modern=new PrismaClient({datasources:{db:{url:process.env.TEST_DATABASE_URL}}});
+    await modern.$connect();
+
+    const nulls=async()=>old.$queryRawUnsafe(
+      'SELECT (SELECT count(*)::integer FROM "quotation_lines" WHERE "companyId" IS NULL) AS q,'+
+      '(SELECT count(*)::integer FROM "journal_lines" WHERE "companyId" IS NULL) AS j');
+    assert.deepEqual(nulls instanceof Function? await nulls():[],[{q:0,j:0}]);
+    await old.$executeRawUnsafe('ALTER TABLE "quotation_lines" ALTER COLUMN "companyId" DROP NOT NULL');
+    await old.$executeRawUnsafe('ALTER TABLE "journal_lines" ALTER COLUMN "companyId" DROP NOT NULL');
+
+    const tag=randomUUID().replaceAll('-','').toUpperCase();
+    const role=await old.role.create({data:{name:'CI_NULLABLE_ROLE_'+tag,isSystem:false}});
+    const company=await old.company.create({data:{
+      companyCode:'CI-NULL-A-'+tag,name:'Synthetic nullable tenant A',
+      country:'INDIA',currency:'INR',status:'ACTIVE',
+    }});
+    const other=await old.company.create({data:{
+      companyCode:'CI-NULL-B-'+tag,name:'Synthetic nullable tenant B',
+      country:'INDIA',currency:'INR',status:'ACTIVE',
+    }});
+    const user=await old.user.create({data:{
+      companyId:company.id,roleId:role.id,
+      email:'ci-null-a-'+tag.toLowerCase()+'@ci.invalid',
+      fullName:'Fictional nullable operator',passwordHash:'CI_NON_LOGIN_FIXTURE',status:'ACTIVE',
+    }});
+    const customer=await old.customer.create({data:{
+      companyId:company.id,customerCode:'CI-NULL-C-'+tag,
+      name:'Fictional nullable customer',country:'INDIA',currency:'INR',
+    }});
+    const catA=await old.productCategory.create({data:{
+      companyId:company.id,code:'NUL-A',name:'Tenant A category',
+    }});
+    const catB=await old.productCategory.create({data:{
+      companyId:other.id,code:'NUL-B',name:'Tenant B category',
+    }});
+    const uA=await old.unitOfMeasure.create({data:{
+      companyId:company.id,code:'PCS',name:'Pieces',symbol:'pcs',
+    }});
+    const uB=await old.unitOfMeasure.create({data:{
+      companyId:other.id,code:'PCS',name:'Pieces',symbol:'pcs',
+    }});
+    const prodA=await old.product.create({data:{
+      companyId:company.id,categoryId:catA.id,unitId:uA.id,
+      sku:'CI-NULL-P-A-'+tag,name:'Fictional A product',currency:'INR',
+      productType:'GOODS',isStockTracked:false,
+    }});
+    const prodB=await old.product.create({data:{
+      companyId:other.id,categoryId:catB.id,unitId:uB.id,
+      sku:'CI-NULL-P-B-'+tag,name:'Fictional B product',currency:'INR',
+      productType:'GOODS',isStockTracked:false,
+    }});
+    const debit=await old.account.create({data:{
+      companyId:company.id,code:'NULLD'+tag.slice(0,12),
+      name:'Nullable debit account',type:'ASSET',isGroup:false,
+    }});
+    const credit=await old.account.create({data:{
+      companyId:company.id,code:'NULLC'+tag.slice(0,12),
+      name:'Nullable credit account',type:'INCOME',isGroup:false,
+    }});
+    async function legacyQuote(product, suffix) {
+      return old.quotation.create({data:{
+        companyId:company.id,quotationNumber:'CI-NULL-OLD-'+suffix+'-'+tag,
+        customerId:customer.id,createdByUserId:user.id,status:'DRAFT',
+        currency:'INR',subtotal:'1.00',totalAmount:'1.00',
+        lines:{create:[{productId:product.id,quantity:'1.0000',
+          unitPrice:'1.00',lineTotal:'1.00'}]},
+      }});
+    }
+    const oldQ=await legacyQuote(prodA,'VALID');
+    const oldJ=await old.journalEntry.create({data:{
+      companyId:company.id,entryNumber:'CI-NULL-OLD-J-'+tag,
+      entryDate:new Date('2026-10-20T00:00:00.000Z'),
+      createdById:user.id,status:'DRAFT',currency:'INR',
+      description:'Synthetic old writer in nullable phase',
+      totalDebit:'1.00',totalCredit:'1.00',
+      lines:{create:[
+        {accountId:debit.id,debit:'1.00',credit:'0.00'},
+        {accountId:credit.id,debit:'0.00',credit:'1.00'},
+      ]},
+    }});
+    assert.deepEqual(await nulls(),[{q:1,j:2}],
+      'Old Client must insert NULL child tenant values while columns are nullable');
+
+    const newQ=await modern.quotation.create({data:{
+      companyId:company.id,quotationNumber:'CI-NULL-NEW-Q-'+tag,
+      customerId:customer.id,createdByUserId:user.id,status:'DRAFT',
+      currency:'INR',subtotal:'2.00',totalAmount:'2.00',
+      lines:{create:[{productId:prodA.id,quantity:'2.0000',
+        unitPrice:'1.00',lineTotal:'2.00'}]},
+    },include:{lines:true}});
+    assert.equal(newQ.lines[0].companyId,company.id);
+    const newJ=await modern.journalEntry.create({data:{
+      companyId:company.id,entryNumber:'CI-NULL-NEW-J-'+tag,
+      entryDate:new Date('2026-10-20T00:00:00.000Z'),
+      createdById:user.id,status:'DRAFT',currency:'INR',
+      description:'Synthetic new writer in nullable phase',
+      totalDebit:'2.00',totalCredit:'2.00',
+      lines:{create:[
+        {accountId:debit.id,debit:'2.00',credit:'0.00'},
+        {accountId:credit.id,debit:'0.00',credit:'2.00'},
+      ]},
+    },include:{lines:true}});
+    assert(newJ.lines.every(x=>x.companyId===company.id));
+    assert.deepEqual(await nulls(),[{q:1,j:2}]);
+
+    // With MATCH SIMPLE, old writes having NULL companyId may bypass
+    // the composite product FK; this is why nullable rollout alone
+    // is NOT tenant-isolation complete and a validation gate is required.
+    const wrong=await legacyQuote(prodB,'FOREIGN');
+    assert.deepEqual(await nulls(),[{q:2,j:2}]);
+    await assert.rejects(()=>old.$executeRawUnsafe(
+      'UPDATE "quotation_lines" l SET "companyId"=q."companyId" '+
+      'FROM "quotations" q WHERE l."quotationId"=q.id AND l."companyId" IS NULL'),
+      err=>/23503|P2010|foreign key/i.test(
+        String(err?.meta?.code)+' '+String(err?.code)+' '+String(err?.message)),
+      'Parent-based backfill must reject old foreign-product line');
+    await old.quotation.delete({where:{id:wrong.id}});
+    assert.deepEqual(await nulls(),[{q:1,j:2}]);
+
+    const filledQ=await old.$executeRawUnsafe(
+      'UPDATE "quotation_lines" l SET "companyId"=q."companyId" '+
+      'FROM "quotations" q WHERE l."quotationId"=q.id AND l."companyId" IS NULL');
+    const filledJ=await old.$executeRawUnsafe(
+      'UPDATE "journal_lines" l SET "companyId"=j."companyId" '+
+      'FROM "journal_entries" j WHERE l."journalEntryId"=j.id AND l."companyId" IS NULL');
+    assert.equal(filledQ,1);
+    assert.equal(filledJ,2);
+    assert.deepEqual(await nulls(),[{q:0,j:0}]);
+    const oldQlines=await modern.quotation.findUniqueOrThrow({
+      where:{id:oldQ.id},include:{lines:true}});
+    const oldJlines=await modern.journalEntry.findUniqueOrThrow({
+      where:{id:oldJ.id},include:{lines:true}});
+    assert.equal(oldQlines.lines[0].companyId,company.id);
+    assert(oldJlines.lines.every(l=>l.companyId===company.id));
+    await old.$executeRawUnsafe('ALTER TABLE "quotation_lines" ALTER COLUMN "companyId" SET NOT NULL');
+    await old.$executeRawUnsafe('ALTER TABLE "journal_lines" ALTER COLUMN "companyId" SET NOT NULL');
+    const notNull=await old.$queryRawUnsafe(
+      "SELECT c.relname,a.attnotnull FROM pg_attribute a "+
+      "JOIN pg_class c ON c.oid=a.attrelid "+
+      "WHERE c.relname IN ('quotation_lines','journal_lines') AND a.attname='companyId'");
+    assert.equal(notNull.length,2);
+    assert(notNull.every(x=>x.attnotnull));
+
+    const nullError=err=>/P2011|23502|null constraint|null value|not-null/i.test(
+      String(err?.code)+' '+String(err?.message)+' '+String(err?.meta?.message));
+    await assert.rejects(()=>legacyQuote(prodA,'AFTER'),nullError);
+    assert.equal(await old.quotation.count({where:{companyId:company.id}}),2);
+    console.log('Nullable phase: old writes create NULL; new writes own tenant; foreign old write blocks backfill; repaired rows allow NOT NULL.');
+  } finally {
+    if(modern)await modern.$disconnect();
+    fs.rmSync(dir,{recursive:true,force:true});
+    assert.equal(fs.readFileSync('backend/prisma/schema.prisma','utf8'),originalSchema);
+    await old.$disconnect();
+  }
+});

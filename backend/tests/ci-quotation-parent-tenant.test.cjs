@@ -87,6 +87,20 @@ test('CI-only quotation customer/creator/converted-order composite FKs enforce t
      'ci_quote_converted_order_company_fkey')`;
   assert.equal(constraints.length, 3);
   assert(constraints.every(c => c.convalidated === true));
+  // PostgreSQL 16 catalog contract: the subset of columns nulled on delete
+  // must be exactly convertedSalesOrderId, never required companyId.
+  const deleteSet = await prisma.$queryRawUnsafe(
+    'SELECT k.confdeltype AS action, pg_get_constraintdef(k.oid) AS definition, ' +
+    '(SELECT array_agg(a.attname::text ORDER BY a.attnum) FROM pg_attribute a ' +
+    ' WHERE a.attrelid=k.conrelid AND a.attnum=ANY(k.confdelsetcols)) AS "setColumns" ' +
+    'FROM pg_constraint k WHERE k.conname=$1',
+    'ci_quote_converted_order_company_fkey');
+  assert.equal(deleteSet.length, 1);
+  assert.equal(deleteSet[0].action, 'n', 'FK delete must use SET NULL');
+  assert.deepEqual(deleteSet[0].setColumns, ['convertedSalesOrderId']);
+  assert.match(deleteSet[0].definition,
+    /ON DELETE SET NULL \("convertedSalesOrderId"\)/);
+
 
   const tag = randomUUID().replaceAll('-', '');
   const role = await prisma.role.create({
