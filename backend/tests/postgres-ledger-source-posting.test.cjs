@@ -204,6 +204,13 @@ test('source postings reconcile and prohibited tax/expense writes leave zero GL 
     where: { companyId: { in: companyIds } },
     include: { lines: { select: { accountId: true, debit: true, credit: true } } },
   });
+  // Source validation is intentionally first-error-wins. A corrupted
+  // supplier bill can otherwise be seen through its payment first, raising
+  // PARENT_MISMATCH instead of the directly asserted TENANT_MISMATCH.
+  // Use explicit business-source order for all in-memory negative cases;
+  // PostgreSQL row ordering is unspecified without ORDER BY.
+  const sourceOrder = ['SALES_INVOICE','CUSTOMER_PAYMENT','SUPPLIER_INVOICE','SUPPLIER_PAYMENT'];
+  journals.sort((a,b) => sourceOrder.indexOf(a.sourceType) - sourceOrder.indexOf(b.sourceType));
   const ledger = validateLedgerSnapshot({
     companies: [india.c, uae.c].map(c => ({ id: c.id, currency: c.currency })),
     accounts: await prisma.account.findMany({
