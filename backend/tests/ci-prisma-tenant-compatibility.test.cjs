@@ -1420,8 +1420,11 @@ test('CI trigger guard fills legacy child ownership and blocks foreign reference
     assert.equal(parallelGL.length,2);
     assert([...parallelLines,...parallelGL].every(x=>x.tenant===a.company.id));
     assert.deepEqual(await countNull(),[{q:0,j:0}]);
+    // The earlier reparenting test deliberately created a third
+    // same-tenant quotation named "another" (without lines). Account
+    // for it in header counts, without changing the original baseline.
     assert.equal(await old.quotation.count({where:{companyId:a.company.id}}),
-      beforeQuote+2);
+      beforeQuote+3);
     assert.equal(await old.journalEntry.count({where:{companyId:a.company.id}}),
       beforeJournal+2);
     await old.quotation.deleteMany({
@@ -1431,7 +1434,7 @@ test('CI trigger guard fills legacy child ownership and blocks foreign reference
       where:{id:{in:parallelJournals.map(x=>x.id)}},
     });
     assert.equal(await old.quotation.count({where:{companyId:a.company.id}}),
-      beforeQuote);
+      beforeQuote+1);
     assert.equal(await old.journalEntry.count({where:{companyId:a.company.id}}),
       beforeJournal);
 
