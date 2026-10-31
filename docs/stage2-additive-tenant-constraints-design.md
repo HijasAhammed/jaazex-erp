@@ -624,6 +624,35 @@ schema drift, integrity of pre-existing null rows, mixed workers and
 rollback/restore must receive a separate owner-approved review.
 Canonical Prisma and migration history, Render, protected Stage 2
 and tax/expense posting policies remain unchanged.
+## Concurrent legacy Client and parent-row locking acceptance — CI-only
+
+Extend the temporary `BEFORE INSERT OR UPDATE` guard rehearsal to launch
+parallel OLD and candidate-generated Prisma nested quotation/journal
+creates for the same fictional tenant, alongside old-client hostile
+cross-company product/account attempts. The four valid documents must
+persist with matching physical child company ownership; both hostile
+requests must roll back. Synthetic successful parallel records are
+removed after verification to restore the fixture baseline.
+
+Parent ownership and key tampering are tested separately: SQL attempts
+to switch a quoted/journal header to another company or change its
+primary key must fail while children reference it. Two controlled
+independent-session transactions then hold `SELECT ... FOR UPDATE`
+on the parent quotation/journal row; a second connection tries a child
+insert under `SET LOCAL lock_timeout = '350ms'`. The trigger's
+`FOR KEY SHARE` parent lookup must block until timeout. Assert the
+failed child did not persist; after releasing the parent lock, a legacy
+child insert must succeed and inherit the correct tenant, then be
+deleted. All test operations occur in one disposable PostgreSQL
+container; SQL is not added to a migration.
+
+**Limitations:** bounded single-row lock tests and a small parallel
+batch do not establish throughput, serializability under production
+traffic, RLS or privilege isolation, safe application rollbacks,
+full parent deletion/rewriting semantics, performance SLOs or a
+production runbook. Lock waits introduce potential latency and
+deadlocks; explicit operator gating and target-data review remain
+mandatory before any production change.
 ## Required independent sign-offs
 
 1. Database model + DDL compatibility review, covering original

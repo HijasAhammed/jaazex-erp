@@ -1388,6 +1388,134 @@ test('CI trigger guard fills legacy child ownership and blocks foreign reference
       where:{companyId:{in:[a.company.id,b.company.id]}},
     }),0);
 
+
+    // Multi-connection mixed-client writes under the NULLABLE phase.
+    // Four valid headers should atomically create tenant-owned lines;
+    // two hostile legacy headers must roll back in the same wave.
+    const attempts=[
+      () => quote(old,a,a.product,'PAR-OLD-Q'),
+      () => quote(modern,a,a.product,'PAR-NEW-Q'),
+      () => journal(old,a,a.account,'PAR-OLD-J'),
+      () => journal(modern,a,a.account,'PAR-NEW-J'),
+      () => quote(old,a,b.product,'PAR-BAD-Q'),
+      () => journal(old,a,b.account,'PAR-BAD-J'),
+    ];
+    const concurrent=await Promise.allSettled(attempts.map(run=>run()));
+    for (let i=0;i<4;i++) assert.equal(concurrent[i].status,'fulfilled',
+      'Both Clients must write valid tenant-owned children concurrently');
+    for (let i=4;i<6;i++) {
+      assert.equal(concurrent[i].status,'rejected');
+      assert(errForeign(concurrent[i].reason),
+        'Concurrent cross-tenant old writer must be rejected by database');
+    }
+    const parallelQuotes=[concurrent[0].value,concurrent[1].value];
+    const parallelJournals=[concurrent[2].value,concurrent[3].value];
+    const parallelLines=await old.$queryRawUnsafe(
+      'SELECT "companyId" AS tenant FROM "quotation_lines" '+
+      'WHERE "quotationId" IN ($1,$2)',parallelQuotes[0].id,parallelQuotes[1].id);
+    const parallelGL=await old.$queryRawUnsafe(
+      'SELECT "companyId" AS tenant FROM "journal_lines" '+
+      'WHERE "journalEntryId" IN ($1,$2)',parallelJournals[0].id,parallelJournals[1].id);
+    assert.equal(parallelLines.length,2);
+    assert.equal(parallelGL.length,2);
+    assert([...parallelLines,...parallelGL].every(x=>x.tenant===a.company.id));
+    assert.deepEqual(await countNull(),[{q:0,j:0}]);
+    assert.equal(await old.quotation.count({where:{companyId:a.company.id}}),
+      beforeQuote+2);
+    assert.equal(await old.journalEntry.count({where:{companyId:a.company.id}}),
+      beforeJournal+2);
+    await old.quotation.deleteMany({
+      where:{id:{in:parallelQuotes.map(x=>x.id)}},
+    });
+    await old.journalEntry.deleteMany({
+      where:{id:{in:parallelJournals.map(x=>x.id)}},
+    });
+    assert.equal(await old.quotation.count({where:{companyId:a.company.id}}),
+      beforeQuote);
+    assert.equal(await old.journalEntry.count({where:{companyId:a.company.id}}),
+      beforeJournal);
+
+    // Existing children must prevent hostile parent tenant/key changes,
+    // regardless of the before-insert child trigger.
+    await assert.rejects(()=>old.$executeRawUnsafe(
+      'UPDATE "quotations" SET "companyId"=$1 WHERE id=$2',
+      b.company.id,oldQ.id),errForeign);
+    await assert.rejects(()=>old.$executeRawUnsafe(
+      'UPDATE "journal_entries" SET "companyId"=$1 WHERE id=$2',
+      b.company.id,oldJ.id),errForeign);
+    await assert.rejects(()=>old.$executeRawUnsafe(
+      'UPDATE "quotations" SET id=$1 WHERE id=$2',
+      randomUUID(),oldQ.id),errForeign);
+    await assert.rejects(()=>old.$executeRawUnsafe(
+      'UPDATE "journal_entries" SET id=$1 WHERE id=$2',
+      randomUUID(),oldJ.id),errForeign);
+    assert.equal((await old.quotation.findUniqueOrThrow({
+      where:{id:oldQ.id},
+    })).companyId,a.company.id);
+    assert.equal((await old.journalEntry.findUniqueOrThrow({
+      where:{id:oldJ.id},
+    })).companyId,a.company.id);
+
+    // Lock conflict proof: an independent transaction holding FOR UPDATE
+    // on the parent blocks the trigger's FOR KEY SHARE until the lock is
+    // released. Bound contender waits via PostgreSQL LOCAL lock_timeout.
+    // No timers, sleeps, or reliance on scheduler ordering are required.
+    const lockError=e=>/55P03|lock timeout|canceling statement due to lock timeout/i.test(
+      String(e?.code)+' '+String(e?.meta?.code)+' '+
+      String(e?.meta?.message)+' '+String(e?.message));
+    async function expectBlockedByParent(parentTable,parentId,insertSql,params) {
+      await old.$transaction(async holder=>{
+        const locked=await holder.$queryRawUnsafe(
+          'SELECT id FROM "'+parentTable+'" WHERE id=$1 FOR UPDATE',parentId);
+        assert.equal(locked.length,1,'Parent row must be exclusively locked');
+        await assert.rejects(
+          () => modern.$transaction(async contender=>{
+            await contender.$executeRawUnsafe("SET LOCAL lock_timeout = '350ms'");
+            await contender.$executeRawUnsafe(insertSql,...params);
+          },{timeout:3500,maxWait:2000}),lockError,
+          'Concurrent child insert must not bypass locked parent ownership');
+      },{timeout:6000,maxWait:2000});
+    }
+    const blockedQuoteLineId=randomUUID();
+    await expectBlockedByParent('quotations',oldQ.id,
+      'INSERT INTO "quotation_lines" '+
+      '("id","quotationId","productId","quantity","unitPrice","lineTotal","companyId") '+
+      'VALUES ($1,$2,$3,$4,$5,$6,$7)',
+      [blockedQuoteLineId,oldQ.id,a.product.id,'1.0000','1.00','1.00',a.company.id]);
+    assert.equal(await old.quotationLine.count({
+      where:{id:blockedQuoteLineId},
+    }),0,'Timed-out quotation child must leave no partial row');
+    await old.$executeRawUnsafe(
+      'INSERT INTO "quotation_lines" '+
+      '("id","quotationId","productId","quantity","unitPrice","lineTotal") '+
+      'VALUES ($1,$2,$3,$4,$5,$6)',
+      blockedQuoteLineId,oldQ.id,a.product.id,'1.0000','1.00','1.00');
+    assert.equal((await old.$queryRawUnsafe(
+      'SELECT "companyId" FROM "quotation_lines" WHERE id=$1',
+      blockedQuoteLineId))[0].companyId,a.company.id);
+    await old.quotationLine.delete({where:{id:blockedQuoteLineId}});
+
+    const blockedJournalLineId=randomUUID();
+    await expectBlockedByParent('journal_entries',oldJ.id,
+      'INSERT INTO "journal_lines" '+
+      '("id","journalEntryId","accountId","debit","credit","companyId") '+
+      'VALUES ($1,$2,$3,$4,$5,$6)',
+      [blockedJournalLineId,oldJ.id,a.account.id,'1.00','0.00',a.company.id]);
+    assert.equal(await old.journalLine.count({
+      where:{id:blockedJournalLineId},
+    }),0,'Timed-out GL child must leave no partial row');
+    await old.$executeRawUnsafe(
+      'INSERT INTO "journal_lines" '+
+      '("id","journalEntryId","accountId","debit","credit") '+
+      'VALUES ($1,$2,$3,$4,$5)',
+      blockedJournalLineId,oldJ.id,a.account.id,'1.00','0.00');
+    assert.equal((await old.$queryRawUnsafe(
+      'SELECT "companyId" FROM "journal_lines" WHERE id=$1',
+      blockedJournalLineId))[0].companyId,a.company.id);
+    await old.journalLine.delete({where:{id:blockedJournalLineId}});
+    assert.deepEqual(await countNull(),[{q:0,j:0}]);
+    console.log('Legacy guard parallel old/new writers, hostile parent updates and bounded parent-lock timeout: PASS.');
+
     // Hard cutover with trigger installed still allows legacy writes.
     await old.$executeRawUnsafe(
       'ALTER TABLE "quotation_lines" ALTER COLUMN "companyId" SET NOT NULL');
