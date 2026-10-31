@@ -779,9 +779,9 @@ test('real quotation and accounting services use candidate Prisma client safely 
     const generatedSequence=await ordinary.tenantSequence.findUniqueOrThrow({
       where:{companyId_entityType:{companyId:a.company.id,entityType:'SALES_ORDER'}},
     });
-    const replay=await QuotationService.convertToSalesOrder(a.company.id,a.user.id,qId);
-    assert.equal(replay.replayed,true);
-    assert.equal(replay.salesOrder.id,converted.salesOrder.id);
+    const conversionReplay=await QuotationService.convertToSalesOrder(a.company.id,a.user.id,qId);
+    assert.equal(conversionReplay.replayed,true);
+    assert.equal(conversionReplay.salesOrder.id,converted.salesOrder.id);
     assert.equal(await ordinary.salesOrder.count({where:{companyId:a.company.id}}),
       initialOrderCount+1);
     assert.equal(await ordinary.salesOrderLine.count({
