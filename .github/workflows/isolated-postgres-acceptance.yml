@@ -127,3 +127,7 @@ jobs:
         # After all CI-only composite FKs, generate alternate Client only in temp.
         # Synthetic two-tenant writes, no protected database or canonical migration.
         run: node --test --test-name-pattern="runtime shadow Prisma Client" backend/tests/ci-prisma-tenant-compatibility.test.cjs
+      - name: Exercise real quotation and GL service methods on candidate CI-only schema
+        # Isolated Node process injects disposable generated Client into compiled services.
+        # Checks nested company IDs, rollback and request replay; no production changes.
+        run: node --test --test-name-pattern="real quotation and accounting services" backend/tests/ci-prisma-tenant-compatibility.test.cjs

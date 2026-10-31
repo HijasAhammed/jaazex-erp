@@ -442,6 +442,36 @@ multi-phase rollout or schema lock/rollback behavior. Schema,
 services, original migrations, protected Stage 2 launcher, finance
 gates, Render and hosted database remain unchanged.
 
+## Real service method compatibility — disposable-only test
+
+A separate CI test uses the **actual compiled** `QuotationService` and
+`AccountingService` implementations with a generated candidate Prisma
+Client injected into the compiled database module **only for the test
+Node process**. No source, canonical Prisma, migrations, Render
+environment, permissions or protected browser are edited.
+
+Two fictional tenants test `QuotationService.createQuotation`,
+`QuotationService.updateQuotation`, `AccountingService.createJournalEntry`
+and `AccountingService.updateJournalEntry` after all four temporary
+line-level company FKs have been validated. Tests compare physical
+`quotation_lines.companyId` and `journal_lines.companyId` to
+their parents. Quotation foreign-product lookup must fail without mutation;
+an oversized Decimal price must fail after line deletion and roll back
+the entire update and audit count. Manual journal requests must replay
+identically on matching `requestId`, reject a conflicting payload,
+and keep document and audit counts stable. An oversized journal-line
+description must fail after the old lines are deleted in a transaction,
+restoring prior lines and balanced totals.
+
+This tests **four** specific live service methods, not the four source
+posting services or all concurrent HTTP/API request paths. Since the
+test-generated Client is loaded in place of the normal one only in a
+throwaway process, this is compatibility evidence, not an application
+deployment or approval. The quote service audit logging path uses a
+non-transaction-bound audit call; a full audit atomicity review is still
+needed. The separate nullable converted-order FK, launch pins and finance
+posting policies remain outside scope.
+
 ## Required independent sign-offs
 
 1. Database model + DDL compatibility review, covering original

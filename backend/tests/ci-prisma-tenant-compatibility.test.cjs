@@ -454,3 +454,232 @@ test('runtime shadow Prisma Client persists nested child tenant from parent on d
     await prisma.$disconnect();
   }
 });
+
+test('real quotation and accounting services use candidate Prisma client safely in disposable CI', async () => {
+  // Fail closed: only after prior CI-only schema and FK acceptance. This test
+  // never runs migrations or modifies the canonical service/source files.
+  const { randomUUID } = require('node:crypto');
+  const database = require('../dist/config/database');
+  const ordinary = database.prisma;
+  const existing = await ordinary.$queryRawUnsafe(
+    "SELECT conname,convalidated FROM pg_constraint WHERE conname IN (" +
+    "'ci_line_quote_tenant_fkey','ci_line_product_tenant_fkey'," +
+    "'ci_jline_journal_tenant_fkey','ci_jline_account_tenant_fkey')");
+  assert.equal(existing.length, 4);
+  assert(existing.every(x => x.convalidated));
+  const cols = await ordinary.$queryRawUnsafe(
+    "SELECT c.relname,a.attnotnull FROM pg_attribute a " +
+    "JOIN pg_class c ON c.oid=a.attrelid " +
+    "WHERE c.relname IN ('quotation_lines','journal_lines') AND a.attname='companyId'");
+  assert.equal(cols.length, 2);
+  assert(cols.every(x => x.attnotnull));
+
+  const canonicalFiles = [
+    path.resolve('backend/prisma/schema.prisma'),
+    path.resolve('backend/src/services/quotation.service.ts'),
+    path.resolve('backend/src/services/accounting.service.ts'),
+  ];
+  const savedFiles = canonicalFiles.map(file => fs.readFileSync(file, 'utf8'));
+  const dir = fs.mkdtempSync(path.join(path.resolve('backend'), '.ci-shadow-real-services-'));
+  let candidate;
+  try {
+    const schemaPath = path.join(dir, 'schema.prisma');
+    const outputPath = path.join(dir, 'generated-client');
+    const gen = '  provider = "prisma-client-js"';
+    const schema = buildCandidateSchema();
+    assert.equal(schema.split(gen).length, 2);
+    fs.writeFileSync(schemaPath, schema.replace(gen, gen + '\n  output = ' +
+      JSON.stringify(outputPath.replaceAll('\\','/'))));
+    execFileSync(path.resolve('node_modules/.bin/prisma'), ['generate','--schema',schemaPath], {
+      env: process.env, encoding: 'utf8', timeout: 120000,
+      stdio: ['ignore','pipe','pipe'],
+    });
+    const { PrismaClient } = require(outputPath);
+    candidate = new PrismaClient({
+      datasources: { db: { url: process.env.TEST_DATABASE_URL } },
+      transactionOptions: { timeout: 10000 },
+    });
+    await candidate.$connect();
+
+    const tag = randomUUID().replaceAll('-','').toUpperCase();
+    const role = await ordinary.role.create({ data: {
+      name: 'CI_REAL_SVC_ROLE_' + tag, isSystem: false,
+    } });
+    async function fixture(which) {
+      const company = await ordinary.company.create({ data: {
+        companyCode: 'CI-SVC-' + which + '-' + tag,
+        name: 'Synthetic service-compatible tenant '+which,
+        country: 'INDIA', currency: 'INR', status: 'ACTIVE',
+      } });
+      const user = await ordinary.user.create({ data: {
+        companyId: company.id, roleId: role.id,
+        email: 'ci-svc-'+which+'-'+tag.toLowerCase()+'@ci.invalid',
+        fullName: 'Synthetic service user '+which,
+        passwordHash: 'CI_NON_LOGIN_FIXTURE', status: 'ACTIVE',
+      } });
+      const customer = await ordinary.customer.create({ data: {
+        companyId: company.id, customerCode: 'CI-SVC-C-'+which+'-'+tag,
+        name: 'Fictional service customer '+which, country: 'INDIA', currency: 'INR',
+        isActive: true,
+      } });
+      const category = await ordinary.productCategory.create({ data: {
+        companyId: company.id, code: 'CISV', name: 'Synthetic catalog',
+      } });
+      const unit = await ordinary.unitOfMeasure.create({ data: {
+        companyId: company.id, code: 'PCS', name: 'Pieces', symbol: 'pcs',
+      } });
+      const product = await ordinary.product.create({ data: {
+        companyId: company.id, categoryId: category.id, unitId: unit.id,
+        sku: 'CI-SVC-P-'+which+'-'+tag, name: 'Synthetic service product '+which,
+        currency: 'INR', productType: 'GOODS', isStockTracked: false, isActive: true,
+      } });
+      const debit = await ordinary.account.create({ data: {
+        companyId: company.id, code: 'SV'+which+'D'+tag.slice(0,15),
+        name: 'Synthetic debit '+which, type: 'ASSET', isGroup: false, isActive: true,
+      } });
+      const credit = await ordinary.account.create({ data: {
+        companyId: company.id, code: 'SV'+which+'C'+tag.slice(0,15),
+        name: 'Synthetic credit '+which, type: 'INCOME', isGroup: false, isActive: true,
+      } });
+      return { company, user, customer, product, debit, credit };
+    }
+    const a = await fixture('A'), b = await fixture('B');
+
+    // The compiled service modules import this exact mutable database export.
+    // Override ONLY in this isolated Node CI process, then restore in finally.
+    assert.equal(database.prisma, ordinary);
+    database.prisma = candidate;
+    const { QuotationService } = require('../dist/services/quotation.service');
+    const { AccountingService } = require('../dist/services/accounting.service');
+    assert.equal(database.prisma, candidate);
+
+    const qInput = {
+      customerId: a.customer.id, currency: 'INR',
+      lines: [{ productId: a.product.id, quantity: 1, unitPrice: 10, discountAmount: 0 }],
+    };
+    const q = await QuotationService.createQuotation(a.company.id, a.user.id, qInput);
+    assert.equal(q.companyId, a.company.id);
+    assert.equal(q.lines.length, 1);
+    const qId = q.id;
+    const qLine = (await ordinary.$queryRawUnsafe(
+      'SELECT "companyId","lineTotal"::text AS total FROM "quotation_lines" WHERE "quotationId"=$1',qId));
+    assert.equal(qLine.length, 1);
+    assert.equal(qLine[0].companyId,a.company.id);
+    assert.equal(qLine[0].total,'10.00');
+
+    const q2 = await QuotationService.updateQuotation(a.company.id,a.user.id,qId,{
+      lines: [{ productId: a.product.id, quantity: 2, unitPrice: 10, discountAmount: 0 }],
+    });
+    assert.equal(q2.lines.length,1);
+    assert.equal(q2.lines[0].companyId,a.company.id);
+    assert.equal(q2.totalAmount.toFixed(2),'20.00');
+    const quoteAuditBefore = await ordinary.auditLog.count({
+      where: { companyId:a.company.id, event: { in: ['QUOTATION_CREATED','QUOTATION_UPDATED'] } },
+    });
+
+    // Foreign product is blocked by the actual service lookup, with no write.
+    await assert.rejects(
+      () => QuotationService.updateQuotation(a.company.id,a.user.id,qId,{
+        lines:[{ productId:b.product.id,quantity:1,unitPrice:10,discountAmount:0 }],
+      }), /PRODUCT_NOT_FOUND|Product/i);
+    assert.equal((await candidate.quotation.findUniqueOrThrow({
+      where:{id:qId},include:{lines:true},
+    })).lines[0].lineTotal.toFixed(2),'20.00');
+
+    // Force a database precision failure inside updateQuotation AFTER its
+    // separate line deleteMany to test transaction rollback, not just input rejection.
+    await assert.rejects(
+      () => QuotationService.updateQuotation(a.company.id,a.user.id,qId,{
+        lines:[{productId:a.product.id,quantity:1,unitPrice:1000000000000000,discountAmount:0}],
+      }), /./s, 'Out-of-range decimal should abort quotation replacement');
+    const stableQuote=await candidate.quotation.findUniqueOrThrow({
+      where:{id:qId},include:{lines:true},
+    });
+    assert.equal(stableQuote.lines.length,1);
+    assert.equal(stableQuote.lines[0].companyId,a.company.id);
+    assert.equal(stableQuote.totalAmount.toFixed(2),'20.00');
+    assert.equal(stableQuote.lines[0].lineTotal.toFixed(2),'20.00');
+    assert.equal(await ordinary.auditLog.count({
+      where:{companyId:a.company.id,event:{in:['QUOTATION_CREATED','QUOTATION_UPDATED']}},
+    }),quoteAuditBefore);
+
+    const requestId='ci-service-idempotence-'+tag.toLowerCase();
+    const journalInput={
+      entryDate:'2026-10-20',description:'Synthetic manual journal for service CI',
+      status:'DRAFT',requestId,
+      lines:[
+        {accountId:a.debit.id,debit:10,credit:0,description:'Synthetic debit'},
+        {accountId:a.credit.id,debit:0,credit:10,description:'Synthetic credit'},
+      ],
+    };
+    const j=await AccountingService.createJournalEntry(a.company.id,a.user.id,journalInput);
+    assert.equal(j.companyId,a.company.id);
+    assert.equal(j.lines.length,2);
+    const journalId=j.id;
+    const jRaw=await ordinary.$queryRawUnsafe(
+      'SELECT "companyId",debit::text AS debit,credit::text AS credit FROM "journal_lines" WHERE "journalEntryId"=$1',journalId);
+    assert.equal(jRaw.length,2);
+    assert(jRaw.every(row=>row.companyId===a.company.id));
+    const countBeforeReplay=await ordinary.journalEntry.count({where:{companyId:a.company.id}});
+    const auditBeforeReplay=await ordinary.auditLog.count({
+      where:{companyId:a.company.id,event:'JOURNAL_ENTRY_CREATED'},
+    });
+    const replay=await AccountingService.createJournalEntry(a.company.id,a.user.id,journalInput);
+    assert.equal(replay.id,journalId);
+    assert.equal(replay.replayed,true);
+    assert.equal(await ordinary.journalEntry.count({where:{companyId:a.company.id}}),countBeforeReplay);
+    assert.equal(await ordinary.auditLog.count({
+      where:{companyId:a.company.id,event:'JOURNAL_ENTRY_CREATED'},
+    }),auditBeforeReplay);
+    await assert.rejects(() => AccountingService.createJournalEntry(
+      a.company.id,a.user.id,{...journalInput,description:'Changed replay payload'},
+    ),/JOURNAL_REQUEST_CONFLICT|payload/i);
+
+    const nextLines=[
+      {accountId:a.debit.id,debit:15,credit:0,description:'Replaced debit'},
+      {accountId:a.credit.id,debit:0,credit:15,description:'Replaced credit'},
+    ];
+    const modified=await AccountingService.updateJournalEntry(
+      a.company.id,a.user.id,journalId,{lines:nextLines});
+    assert.equal(modified.lines.length,2);
+    assert.equal(modified.totalDebit.toFixed(2),'15.00');
+    assert.equal(modified.totalCredit.toFixed(2),'15.00');
+    const journalAuditBefore=await ordinary.auditLog.count({
+      where:{companyId:a.company.id,event:'JOURNAL_ENTRY_UPDATED'},
+    });
+
+    await assert.rejects(
+      () => AccountingService.updateJournalEntry(a.company.id,a.user.id,journalId,{
+        lines:[
+          {accountId:a.debit.id,debit:18,credit:0,description:'X'.repeat(501)},
+          {accountId:a.credit.id,debit:0,credit:18,description:'Overlimit line'},
+        ],
+      }), /./s, 'Oversized line description must abort delete-and-reinsert transaction');
+    const stableJournal=await candidate.journalEntry.findUniqueOrThrow({
+      where:{id:journalId},include:{lines:true},
+    });
+    assert.equal(stableJournal.status,'DRAFT');
+    assert.equal(stableJournal.totalDebit.toFixed(2),'15.00');
+    assert.equal(stableJournal.totalCredit.toFixed(2),'15.00');
+    assert.equal(stableJournal.lines.length,2);
+    assert(stableJournal.lines.every(line=>line.companyId===a.company.id));
+    assert.equal(stableJournal.lines.reduce((s,line)=>s+Number(line.debit),0),15);
+    assert.equal(stableJournal.lines.reduce((s,line)=>s+Number(line.credit),0),15);
+    assert.equal(await ordinary.auditLog.count({
+      where:{companyId:a.company.id,event:'JOURNAL_ENTRY_UPDATED'},
+    }),journalAuditBefore);
+
+    assert.equal(await ordinary.quotation.count({where:{companyId:b.company.id}}),0);
+    assert.equal(await ordinary.journalEntry.count({where:{companyId:b.company.id}}),0);
+    assert.equal(await ordinary.auditLog.count({where:{companyId:b.company.id}}),0);
+    console.log('REAL quotation and GL service methods: tenant lines, rollback, replay verified.');
+  } finally {
+    database.prisma=ordinary;
+    if(candidate)await candidate.$disconnect();
+    fs.rmSync(dir,{recursive:true,force:true});
+    for(let i=0;i<canonicalFiles.length;i++)assert.equal(
+      fs.readFileSync(canonicalFiles[i],'utf8'),savedFiles[i],
+      'Canonical application code must remain unchanged');
+    await ordinary.$disconnect();
+  }
+});
