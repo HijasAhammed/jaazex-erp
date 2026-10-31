@@ -183,12 +183,25 @@ test('generated shadow Client type-checks candidate writes without changing app 
       "import type { Prisma } from './generated-client';",
       "const companyId = 'CI-TYPE-COMPANY';",
       "const quotationLine = (productId: string): Prisma.QuotationLineUncheckedCreateWithoutQuotationInput => ({",
-      "  companyId, productId, quantity: '1.0000', unitPrice: '10.00', lineTotal: '10.00',",
+      "  productId, quantity: '1.0000', unitPrice: '10.00', lineTotal: '10.00',",
       "});",
       "const journalLine = (accountId: string): Prisma.JournalLineUncheckedCreateWithoutJournalEntryInput => ({",
-      "  companyId, accountId, debit: '10.00', credit: '0.00',",
+      "  accountId, debit: '10.00', credit: '0.00',",
       "});",
-      "// QuotationService.createQuotation: nested line create with required tenant",
+      "// Nested child types inherit companyId from the parent composite relation.",
+      "type Assert<T extends true> = T;",
+      "type QuoteNestedOmitsTenant = Assert<'companyId' extends keyof Prisma.QuotationLineUncheckedCreateWithoutQuotationInput ? false : true>;",
+      "type JournalNestedOmitsTenant = Assert<'companyId' extends keyof Prisma.JournalLineUncheckedCreateWithoutJournalEntryInput ? false : true>;",
+      "// Top-level direct child writes must still provide their own companyId.",
+      "type QuoteDirectRequiresTenant = Assert<{} extends Pick<Prisma.QuotationLineUncheckedCreateInput, 'companyId'> ? false : true>;",
+      "type JournalDirectRequiresTenant = Assert<{} extends Pick<Prisma.JournalLineUncheckedCreateInput, 'companyId'> ? false : true>;",
+      "const directQuotationLine: Prisma.QuotationLineUncheckedCreateInput = {",
+      "  companyId, quotationId: 'Q', productId: 'P', quantity: '1.0000', unitPrice: '10.00', lineTotal: '10.00',",
+      "};",
+      "const directJournalLine: Prisma.JournalLineUncheckedCreateInput = {",
+      "  companyId, journalEntryId: 'J', accountId: 'A', debit: '10.00', credit: '0.00',",
+      "};",
+      "// QuotationService.createQuotation: nested parent supplies tenant",
       "const quotationCreate: Prisma.QuotationUncheckedCreateInput = {",
       "  companyId, quotationNumber: 'CI-Q', customerId: 'C', createdByUserId: 'U',",
       "  lines: { create: [quotationLine('P')] },",
@@ -211,7 +224,7 @@ test('generated shadow Client type-checks candidate writes without changing app 
       "const postCustomerPayment: Prisma.JournalEntryUncheckedCreateInput = manualJournal;",
       "const postSupplierBill: Prisma.JournalEntryUncheckedCreateInput = manualJournal;",
       "const postSupplierPayment: Prisma.JournalEntryUncheckedCreateInput = manualJournal;",
-      "void [quotationCreate, quotationUpdate, manualJournal, manualUpdate,",
+      "void [directQuotationLine, directJournalLine, quotationCreate, quotationUpdate, manualJournal, manualUpdate,",
       "  postSalesInvoice, postCustomerPayment, postSupplierBill, postSupplierPayment];",
       "",
     ].join('\n');
@@ -236,7 +249,7 @@ test('generated shadow Client type-checks candidate writes without changing app 
     });
     assert.equal(diagnostics.length, 0,
       'Shadow generated-client nested line writer types failed:\n' + errors);
-    console.log('Shadow generated Prisma Client: 2 quotation + 6 journal representative writes TYPE-CHECK.');
+    console.log('Shadow generated Prisma Client: parent-owned nested companyId, direct-required tenant, eight writer shapes TYPE-CHECK.');
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
     for (let i=0; i<original.length; i++) {

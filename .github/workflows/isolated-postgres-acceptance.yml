@@ -81,7 +81,7 @@ jobs:
       - name: Validate temporary Prisma composite-relationship shadow (no migrations)
         # Full-project schema copy in OS temp; no Prisma generate, db push, or DDL.
         # Enumerates the two quote and six journal nested line writers.
-        run: node --test backend/tests/ci-prisma-tenant-compatibility.test.cjs
+        run: node --test --test-name-pattern="canonical Prisma|temporary full-project" backend/tests/ci-prisma-tenant-compatibility.test.cjs
       - name: Generate isolated shadow Prisma Client and type-check eight nested writers
         # Generates ONLY to disposable backend/.ci-shadow-prisma-types-*;
         # no normal Client overwrite, Prisma migration, DB push or hosted writes.

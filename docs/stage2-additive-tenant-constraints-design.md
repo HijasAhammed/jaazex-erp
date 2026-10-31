@@ -344,22 +344,27 @@ run `prisma generate`, `migrate`, `db push`, or execute any SQL.
 
 Current canonical nested writer inventory:
 
-| Service and method | Current nested line creation | Required future write |
+| Service and method | Current nested line creation | Future integration verification |
 | --- | --- | --- |
-| `QuotationService.createQuotation` | `input.lines.map` in `quotation.create` | `companyId` on each quotation line |
-| `QuotationService.updateQuotation` | `input.lines.map` in `quotation.update` | `companyId` on each replacement quotation line; tenant-scoped delete/write |
-| `AccountingService.createJournalEntry` | `validatedLines.map` | `companyId` on every new journal line |
-| `AccountingService.updateJournalEntry` | `validatedLines.map` | `companyId` on every replacement journal line; tenant-scoped delete/write |
-| `AccountingService.postSalesInvoiceToLedger` | `lines.map` | `companyId` on every journal line |
-| `AccountingService.postCustomerPaymentToLedger` | `lines.map` | `companyId` on every journal line |
-| `AccountingService.postSupplierBillToLedger` | `lines.map` | `companyId` on every journal line; preserve tax eligibility refusal |
-| `AccountingService.postSupplierPaymentToLedger` | `lines.map` | `companyId` on every journal line |
+| `QuotationService.createQuotation` | `input.lines.map` in `quotation.create` | Nested parent-to-child companyId propagation |
+| `QuotationService.updateQuotation` | `input.lines.map` in `quotation.update` | Nested propagation and tenant-scoped replacement |
+| `AccountingService.createJournalEntry` | `validatedLines.map` | Nested propagation and balanced debits/credits |
+| `AccountingService.updateJournalEntry` | `validatedLines.map` | Nested propagation and immutable-posted checks |
+| `AccountingService.postSalesInvoiceToLedger` | `lines.map` | Nested propagation, posted journal and audit |
+| `AccountingService.postCustomerPaymentToLedger` | `lines.map` | Nested propagation and replay protection |
+| `AccountingService.postSupplierBillToLedger` | `lines.map` | Nested propagation; preserve blocked tax credit |
+| `AccountingService.postSupplierPaymentToLedger` | `lines.map` | Nested propagation and posting audit/replay |
 
-**Important nuance:** Prisma nested `create` using shared composite
-foreign-key scalar `companyId` requires actual generated Client type
-checking and an integration test. Passing `prisma validate` only proves
-the candidate schema parses and satisfies Prisma relation constraints,
-not that all generated nested create types or current services work.
+**Generated Client finding:** When a line is created nested under its
+parent, Prisma's `QuotationLineUncheckedCreateWithoutQuotationInput` and
+`JournalLineUncheckedCreateWithoutJournalEntryInput` omit `companyId`.
+Explicit `companyId` in these nested objects is rejected by generated
+TypeScript types because the shared tenant scalar belongs to the
+parent relation. Conversely, direct unchecked line-create types
+require `companyId`. All eight existing nested writers therefore need
+runtime proof of parent-to-child tenant propagation, rather than a
+blind addition of `companyId` to nested input. This is not a proof of
+the persistence behavior or safe migration readiness.
 
 **Further write and migration review required:** The quotation update
 path currently deletes old lines by `quotationId` and updates the
@@ -369,7 +374,7 @@ tenant-scoped row locking, deletion filters, retries and audit atomicity
 before deploying a required child `companyId` field. A future
 migration requires (1) historical mismatch preflight, (2) parent
 composite unique keys, (3) ADD nullable line company fields, (4)
-dual-write-compatible service release, (5) batched ownership backfill,
+service release verified for nested propagation and any direct child writer, (5) batched ownership backfill,
 (6) staged NOT VALID/VALIDATE composite FKs, and (7) NOT NULL only
 after every live writer and old session is compatible. Sequence,
 locking and reversal plans remain unapproved.
@@ -390,13 +395,16 @@ generates the candidate full-project Prisma Client inside a temporary
 runner, then type-checks a standalone TypeScript fixture with the
 generated Client types. It covers the two quotation nested line-write
 payloads and six accounting journal-line writer payloads using
-explicit company identity. The temp Client and test source are
+parent-supplied company identity. Generated nested child inputs omit
+`companyId`, while direct child create types require it. The temp Client and test source are
 deleted after the check. The canonical Prisma schema, normal
 `@prisma/client`, eight real writer implementations and migrations
 are not modified.
 
 **Interpretation:** Passing this test means representative typed
-nested-create payloads compile against a generated *candidate* Client.
+nested-create payloads compile against a generated *candidate* Client,
+including the distinction between direct and nested `companyId` types.
+This does not establish database propagation or runtime transaction safety.
 It does **not** mean the entire app compiles with the candidate Client
 or that services actually write successfully to PostgreSQL after a
 new migration. Existing runtime services remain unchanged. Generated
