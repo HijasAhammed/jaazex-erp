@@ -1493,7 +1493,7 @@ test('CI trigger guard fills legacy child ownership and blocks foreign reference
     await expectBlockedByParent('quotations',oldQ.id,
       'INSERT INTO "quotation_lines" '+
       '("id","quotationId","productId","quantity","unitPrice","lineTotal","companyId") '+
-      'VALUES ($1,$2,$3,$4,$5,$6,$7)',
+      'VALUES ($1,$2,$3,$4::numeric,$5::numeric,$6::numeric,$7)',
       [blockedQuoteLineId,oldQ.id,a.product.id,'1.0000','1.00','1.00',a.company.id]);
     assert.equal(await old.quotationLine.count({
       where:{id:blockedQuoteLineId},
@@ -1501,7 +1501,7 @@ test('CI trigger guard fills legacy child ownership and blocks foreign reference
     await old.$executeRawUnsafe(
       'INSERT INTO "quotation_lines" '+
       '("id","quotationId","productId","quantity","unitPrice","lineTotal") '+
-      'VALUES ($1,$2,$3,$4,$5,$6)',
+      'VALUES ($1,$2,$3,$4::numeric,$5::numeric,$6::numeric)',
       blockedQuoteLineId,oldQ.id,a.product.id,'1.0000','1.00','1.00');
     assert.equal((await old.$queryRawUnsafe(
       'SELECT "companyId" FROM "quotation_lines" WHERE id=$1',
@@ -1512,7 +1512,7 @@ test('CI trigger guard fills legacy child ownership and blocks foreign reference
     await expectBlockedByParent('journal_entries',oldJ.id,
       'INSERT INTO "journal_lines" '+
       '("id","journalEntryId","accountId","debit","credit","companyId") '+
-      'VALUES ($1,$2,$3,$4,$5,$6)',
+      'VALUES ($1,$2,$3,$4::numeric,$5::numeric,$6)',
       [blockedJournalLineId,oldJ.id,a.account.id,'1.00','0.00',a.company.id]);
     assert.equal(await old.journalLine.count({
       where:{id:blockedJournalLineId},
@@ -1520,7 +1520,7 @@ test('CI trigger guard fills legacy child ownership and blocks foreign reference
     await old.$executeRawUnsafe(
       'INSERT INTO "journal_lines" '+
       '("id","journalEntryId","accountId","debit","credit") '+
-      'VALUES ($1,$2,$3,$4,$5)',
+      'VALUES ($1,$2,$3,$4::numeric,$5::numeric)',
       blockedJournalLineId,oldJ.id,a.account.id,'1.00','0.00');
     assert.equal((await old.$queryRawUnsafe(
       'SELECT "companyId" FROM "journal_lines" WHERE id=$1',
