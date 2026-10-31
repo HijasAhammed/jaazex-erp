@@ -329,6 +329,58 @@ compatibility, anomaly preflight, validated DDL/lock review and
 independent approval; this regression neither authorizes nor
 executes any finance posting or protected-hosted operations.
 
+## Prisma compatibility and writer inventory (CI-only candidate validation)
+
+**Not a checked-in Prisma schema update or an authorized migration.**
+A guarded test at `backend/tests/ci-prisma-tenant-compatibility.test.cjs`
+builds a **temporary copy of the full canonical Prisma schema** in the
+GitHub Actions runner's OS temp directory, adds proposed
+`(id, companyId)` keys to quotation, product, journal and account
+parents, adds `companyId String` to the two line models, rewrites
+their two composite relation pairs, and rewrites the **seven company
+account mapping** and **two expense mapping** relations. It runs
+**only** `prisma validate`, then deletes the temp copy. It does not
+run `prisma generate`, `migrate`, `db push`, or execute any SQL.
+
+Current canonical nested writer inventory:
+
+| Service and method | Current nested line creation | Required future write |
+| --- | --- | --- |
+| `QuotationService.createQuotation` | `input.lines.map` in `quotation.create` | `companyId` on each quotation line |
+| `QuotationService.updateQuotation` | `input.lines.map` in `quotation.update` | `companyId` on each replacement quotation line; tenant-scoped delete/write |
+| `AccountingService.createJournalEntry` | `validatedLines.map` | `companyId` on every new journal line |
+| `AccountingService.updateJournalEntry` | `validatedLines.map` | `companyId` on every replacement journal line; tenant-scoped delete/write |
+| `AccountingService.postSalesInvoiceToLedger` | `lines.map` | `companyId` on every journal line |
+| `AccountingService.postCustomerPaymentToLedger` | `lines.map` | `companyId` on every journal line |
+| `AccountingService.postSupplierBillToLedger` | `lines.map` | `companyId` on every journal line; preserve tax eligibility refusal |
+| `AccountingService.postSupplierPaymentToLedger` | `lines.map` | `companyId` on every journal line |
+
+**Important nuance:** Prisma nested `create` using shared composite
+foreign-key scalar `companyId` requires actual generated Client type
+checking and an integration test. Passing `prisma validate` only proves
+the candidate schema parses and satisfies Prisma relation constraints,
+not that all generated nested create types or current services work.
+
+**Further write and migration review required:** The quotation update
+path currently deletes old lines by `quotationId` and updates the
+quotation by `id` after a separate company-scoped read; the journal
+update path deletes journal lines by `journalEntryId`. Recheck
+tenant-scoped row locking, deletion filters, retries and audit atomicity
+before deploying a required child `companyId` field. A future
+migration requires (1) historical mismatch preflight, (2) parent
+composite unique keys, (3) ADD nullable line company fields, (4)
+dual-write-compatible service release, (5) batched ownership backfill,
+(6) staged NOT VALID/VALIDATE composite FKs, and (7) NOT NULL only
+after every live writer and old session is compatible. Sequence,
+locking and reversal plans remain unapproved.
+
+The `quotations.convertedSalesOrderId` nullable
+`ON DELETE SET NULL ("convertedSalesOrderId")` candidate remains a
+**separate PostgreSQL 16 SQL/Prisma generator compatibility gate**.
+Do not replace it with Prisma's blanket composite `SetNull`,
+which could also null mandatory tenant `companyId`. No migration
+history, protected pin, Render deployment or finance policy changes.
+
 ## Required independent sign-offs
 
 1. Database model + DDL compatibility review, covering original
