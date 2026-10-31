@@ -107,3 +107,7 @@ jobs:
         # Adds CI-only FKs on a disposable localhost PostgreSQL database.
         # Existing journal line/mapping schema and protected Stage 2 remain unchanged.
         run: node --test --test-concurrency=1 backend/tests/ci-accounting-parent-tenant.test.cjs
+      - name: Rehearse journal line backfill and seven mapping tenant composite FKs
+        # Only temporary DDL in the guarded disposable GitHub PostgreSQL.
+        # No Prisma model, protected database, finance policy or migration changes.
+        run: node --test --test-concurrency=1 backend/tests/ci-journal-lines-and-mappings-tenant.test.cjs

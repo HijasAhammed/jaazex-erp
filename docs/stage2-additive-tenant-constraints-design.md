@@ -266,6 +266,39 @@ The future migration, Prisma changes, and protected Stage 2 remain
 unapproved. DDL and synthetic account/user/period writes are limited
 to the expressly guarded **ephemeral CI-only** PostgreSQL container.
 
+## Fourth CI-only rehearsal — journal lines and seven account mappings
+
+New `backend/tests/ci-journal-lines-and-mappings-tenant.test.cjs`
+runs after other isolated acceptance suites on the exact guarded
+GitHub Actions disposable PostgreSQL container. It refuses DDL if
+pre-existing lines or any of the seven company-account mapping slots
+reference another company. It demonstrates the historical single-column
+journal-line FK permits a fictional foreign account, detects that
+invalid synthetic row and deletes only that row before trial DDL.
+
+CI-only DDL adds `journal_lines.companyId` backfilled exclusively
+from each journal's `companyId`, verifies complete backfill, makes
+the column non-null, adds a referenced
+`journal_entries(id, companyId)` unique key, and validates
+both composite line FKs against `journal_entries` and `accounts`.
+The existing earlier CI-only `accounts(id, companyId)` index is reused.
+
+Seven CI-only mapping FKs cover required
+`accountsReceivableId`, `salesRevenueId`,
+`outputTaxLiabilityId`, `defaultBankAccountId` and nullable
+`accountsPayableId`, `inputTaxCreditId`, and
+`inventoryClearingAccountId`, paired with each mapping's
+`companyId`. Direct raw SQL cross-company reference attempts
+must fail for all nine relationships, and valid same-company
+references and permitted NULL mapping fields must still work.
+
+**Test-only caveat:** current Prisma `JournalLine` and the posting
+writers do not populate `companyId`. This experiment is not a
+deployable migration or proof of application-level write compatibility.
+All protected Stage 2 gates, pending finance policy refusals and
+Render environments remain unchanged. Expense category/account
+mappings are still pending independent database enforcement tests.
+
 ## Required independent sign-offs
 
 1. Database model + DDL compatibility review, covering original
