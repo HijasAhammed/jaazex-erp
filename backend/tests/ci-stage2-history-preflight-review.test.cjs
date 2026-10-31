@@ -66,7 +66,8 @@ test('source packet includes 13 read-only 18-migration queries and blocked futur
   const sql=extractReviewQueries(source);
   assert.equal(sql.size,14);
   for(const id of executable)assert(sql.has(id));
-  assert.match(sql.get(futureOnly),/"quotation_lines"\s+l|"journal_lines"\s+l/);
+  assert.match(sql.get(futureOnly),/FROM public\.quotation_lines l/);
+  assert.match(sql.get(futureOnly),/FROM public\.journal_lines l/);
   assert.match(source,/UNEXPECTED_LOCAL_MIGRATION/);
   assert.match(source,/not a runnable migration|not an authorization/i);
 });
