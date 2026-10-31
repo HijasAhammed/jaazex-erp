@@ -131,3 +131,7 @@ jobs:
         # Isolated Node process injects disposable generated Client into compiled services.
         # Checks nested company IDs, rollback and request replay; no production changes.
         run: node --test --test-name-pattern="real quotation and accounting services" backend/tests/ci-prisma-tenant-compatibility.test.cjs
+      - name: Verify four actual GL source posting methods against candidate Prisma Client
+        # Reuses the guarded synthetic source-posting regression in a disposable
+        # subprocess with alternate generated Client. No finance gate overrides.
+        run: node --test --test-name-pattern="actual source-to-ledger methods" backend/tests/ci-prisma-tenant-compatibility.test.cjs

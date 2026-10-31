@@ -577,6 +577,49 @@ test('real quotation and accounting services use candidate Prisma client safely 
       where: { companyId:a.company.id, event: { in: ['QUOTATION_CREATED','QUOTATION_UPDATED'] } },
     });
 
+    // Real AuditService.log, forced invalid FK inside the SAME transaction:
+    // quote create and update must roll back, not commit without their audit.
+    const { AuditService } = require('../dist/services/audit.service');
+    const unpatchedLog=AuditService.log;
+    const quoteCount=await ordinary.quotation.count({where:{companyId:a.company.id}});
+    const sequenceBefore=await ordinary.tenantSequence.findUnique({
+      where:{companyId_entityType:{companyId:a.company.id,entityType:'QUOTATION'}},
+    });
+    AuditService.log=async function(args,tx) {
+      if(args.event==='QUOTATION_CREATED'||args.event==='QUOTATION_UPDATED') {
+        assert(tx && tx.auditLog,'Quotation audit must share transaction');
+        return unpatchedLog.call(this,{...args,userId:randomUUID()},tx);
+      }
+      return unpatchedLog.call(this,args,tx);
+    };
+    try {
+      await assert.rejects(
+        () => QuotationService.createQuotation(a.company.id,a.user.id,qInput),
+        /P2003|foreign key constraint|Foreign key/i,
+        'Failed audit FK must roll back created quotation and sequence');
+      assert.equal(await ordinary.quotation.count({where:{companyId:a.company.id}}),quoteCount);
+      const seqNow=await ordinary.tenantSequence.findUnique({
+        where:{companyId_entityType:{companyId:a.company.id,entityType:'QUOTATION'}},
+      });
+      assert.equal(seqNow.lastSequence,sequenceBefore.lastSequence);
+      await assert.rejects(
+        () => QuotationService.updateQuotation(a.company.id,a.user.id,qId,{
+          lines:[{productId:a.product.id,quantity:3,unitPrice:10,discountAmount:0}],
+        }),/P2003|foreign key constraint|Foreign key/i);
+      const unchanged=await candidate.quotation.findUniqueOrThrow({
+        where:{id:qId},include:{lines:true},
+      });
+      assert.equal(unchanged.totalAmount.toFixed(2),'20.00');
+      assert.equal(unchanged.lines.length,1);
+      assert.equal(unchanged.lines[0].lineTotal.toFixed(2),'20.00');
+      assert.equal(await ordinary.auditLog.count({
+        where:{companyId:a.company.id,event:{in:['QUOTATION_CREATED','QUOTATION_UPDATED']}},
+      }),quoteAuditBefore);
+    } finally {
+      AuditService.log=unpatchedLog;
+    }
+
+
     // Foreign product is blocked by the actual service lookup, with no write.
     await assert.rejects(
       () => QuotationService.updateQuotation(a.company.id,a.user.id,qId,{
@@ -681,5 +724,90 @@ test('real quotation and accounting services use candidate Prisma client safely 
       fs.readFileSync(canonicalFiles[i],'utf8'),savedFiles[i],
       'Canonical application code must remain unchanged');
     await ordinary.$disconnect();
+  }
+});
+
+test('actual source-to-ledger methods persist candidate nested tenant lines with policies intact', async () => {
+  // Re-run the EXISTING full four-source CI integration suite using a
+  // separately generated candidate Client injected in a subprocess only.
+  const { prisma } = require('../dist/config/database');
+  const q = await prisma.$queryRawUnsafe(
+    "SELECT conname,convalidated FROM pg_constraint WHERE conname IN (" +
+    "'ci_line_quote_tenant_fkey','ci_line_product_tenant_fkey'," +
+    "'ci_jline_journal_tenant_fkey','ci_jline_account_tenant_fkey')");
+  assert.equal(q.length, 4);
+  assert(q.every(x => x.convalidated));
+  const originalSchema = fs.readFileSync('backend/prisma/schema.prisma','utf8');
+  const canonicalQuote = fs.readFileSync('backend/src/services/quotation.service.ts','utf8');
+  const dir = fs.mkdtempSync(path.join(path.resolve('backend'), '.ci-shadow-source-posting-'));
+  try {
+    const candidate = buildCandidateSchema();
+    const outputPath = path.join(dir,'generated-client');
+    const gen = '  provider = "prisma-client-js"';
+    assert.equal(candidate.split(gen).length,2);
+    const schemaPath = path.join(dir,'schema.prisma');
+    fs.writeFileSync(schemaPath,candidate.replace(gen,
+      gen+'\n  output = '+JSON.stringify(outputPath.replaceAll('\\','/'))));
+    execFileSync(path.resolve('node_modules/.bin/prisma'),['generate','--schema',schemaPath],{
+      env:process.env,encoding:'utf8',timeout:120000,stdio:['ignore','pipe','pipe'],
+    });
+    const preload = path.join(dir,'preload.cjs');
+    // No checked-in code is patched. This process-local injection is evaluated
+    // before the real pre-existing posting test or AccountingService loads.
+    fs.writeFileSync(preload, [
+      "'use strict';",
+      "const assert=require('node:assert/strict');",
+      "const path=require('node:path');",
+      "assert.equal(process.env.GITHUB_ACTIONS,'true');",
+      "assert.equal(process.env.JAAZEX_CI_PG_ACCEPTANCE,'true');",
+      "assert.equal(process.env.DATABASE_URL,process.env.TEST_DATABASE_URL);",
+      "const u=new URL(process.env.TEST_DATABASE_URL);",
+      "assert.equal(u.hostname,'127.0.0.1');assert.equal(u.port,'55432');",
+      "assert.equal(u.pathname,'/jaazex_erp_test_ci_acceptance');",
+      "const {PrismaClient}=require('./generated-client');",
+      "const database=require(path.resolve('backend/dist/config/database'));",
+      "database.prisma=new PrismaClient({datasources:{db:{url:process.env.TEST_DATABASE_URL}}});",
+    ].join('\n')+'\n');
+    const sourceTypes=['SALES_INVOICE','CUSTOMER_PAYMENT','SUPPLIER_INVOICE','SUPPLIER_PAYMENT'];
+    const before=await prisma.journalEntry.findMany({
+      where:{sourceType:{in:sourceTypes}},select:{id:true},
+    });
+    const seen=new Set(before.map(j=>j.id));
+    const out=execFileSync(process.execPath,[
+      '--require',preload,'--test','--test-concurrency=1',
+      'backend/tests/postgres-ledger-source-posting.test.cjs',
+    ],{cwd:process.cwd(),env:process.env,encoding:'utf8',timeout:180000,
+      stdio:['ignore','pipe','pipe']});
+    assert.match(out,/# fail 0|# pass 1/);
+    const after=await prisma.journalEntry.findMany({
+      where:{sourceType:{in:sourceTypes}},
+      select:{id:true,companyId:true,sourceType:true,status:true,totalDebit:true,totalCredit:true},
+    });
+    const added=after.filter(j=>!seen.has(j.id));
+    assert.equal(added.length,4,'Exactly four source posting journals created');
+    assert.deepEqual(added.map(j=>j.sourceType).sort(),sourceTypes.slice().sort());
+    assert(added.every(j=>j.status==='POSTED' &&
+      j.totalDebit.eq(j.totalCredit) && j.totalDebit.gt(0)));
+    const [one,two,three,four]=added.map(j=>j.id);
+    const rows=await prisma.$queryRawUnsafe(
+      'SELECT j.id AS "journalId", j."companyId" AS "parentCompanyId", '+
+      'l."companyId" AS "childCompanyId", l.debit::text AS debit, l.credit::text AS credit '+
+      'FROM "journal_entries" j JOIN "journal_lines" l ON l."journalEntryId"=j.id '+
+      'WHERE j.id IN ($1,$2,$3,$4)',one,two,three,four);
+    assert.equal(rows.length,9,'Expected 3 sales + 2 customer + 2 supplier bill + 2 supplier payment lines');
+    assert(rows.every(row=>row.childCompanyId===row.parentCompanyId));
+    for(const journal of added){
+      const ls=rows.filter(x=>x.journalId===journal.id);
+      const debit=ls.reduce((sum,x)=>sum+Number(x.debit),0);
+      const credit=ls.reduce((sum,x)=>sum+Number(x.credit),0);
+      assert.equal(debit,credit,'Source journal must balance');
+      assert.equal(debit,Number(journal.totalDebit));
+    }
+    console.log('Four actual source-posting methods, policy refusals, replay and 9 candidate tenant-owned lines PASS.');
+  } finally {
+    fs.rmSync(dir,{recursive:true,force:true});
+    assert.equal(fs.readFileSync('backend/prisma/schema.prisma','utf8'),originalSchema);
+    assert.equal(fs.readFileSync('backend/src/services/quotation.service.ts','utf8'),canonicalQuote);
+    await prisma.$disconnect();
   }
 });

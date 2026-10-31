@@ -472,6 +472,43 @@ non-transaction-bound audit call; a full audit atomicity review is still
 needed. The separate nullable converted-order FK, launch pins and finance
 posting policies remain outside scope.
 
+## Source-posting Prisma runtime and quotation audit atomicity
+
+The isolated CI runner now runs the existing
+`postgres-ledger-source-posting.test.cjs` suite a second time **after**
+the CI-only composite FK/backfill rehearsals, in a child Node process
+with a **temporary generated candidate Prisma Client** injected into
+the compiled database export. The original source posting suite is
+unchanged and still runs earlier with the canonical Client.
+
+This exercises all four real `AccountingService` source methods:
+`postSalesInvoiceToLedger`, `postCustomerPaymentToLedger`,
+`postSupplierBillToLedger`, and `postSupplierPaymentToLedger`.
+The follow-on test isolates exactly four new source journals and
+checks their nine physical `journal_lines.companyId` columns against
+the owning journals, totals and balance. The original source suite
+retains idempotent replay, duplicate/conflicting request refusal,
+tenant isolation and real tax/expense policy blockers; neither
+`INPUT_TAX_ELIGIBILITY_POLICY_UNAPPROVED` nor
+`EXPENSE_POSTING_POLICY_BLOCKED` is bypassed.
+
+**Quotation audit correction on draft only:** The real
+`QuotationService` now passes its active transaction client
+to `AuditService.log` on quotation create, update and conversion.
+Previously these paths invoked best-effort audit logging outside
+their business transaction. The disposable service integration
+test forces an actual invalid audit-user FK during quote create and
+update and asserts the quotation, replacement lines, sequence and
+previous audit event counts remain unchanged. This is a draft
+source-code security fix, **not** a deployed feature or an approved
+migration. Conversion audit atomicity requires a separate targeted
+runtime replay/rollback fixture.
+
+Remaining limits include historical migration/backfill planning,
+mixed-version writers, concurrency, performance/locks and protected
+Stage 2 authorization. No hosted database, Render, production
+finance policy or pinned migration is modified.
+
 ## Required independent sign-offs
 
 1. Database model + DDL compatibility review, covering original
