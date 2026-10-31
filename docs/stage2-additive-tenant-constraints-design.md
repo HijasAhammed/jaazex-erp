@@ -12,6 +12,8 @@ history, test fixture initializer, checkpoint, protected credentials, hosted
 database, Render service, or PR merge state. All operations described below
 need separate review and authorization.
 
+**Production migration readiness:** [NO-GO checklist and decision/evidence register](stage2-tenant-migration-production-readiness-checklist.md).
+This source-level proposal and the synthetic CI checks are not an authorization to inspect or modify protected or hosted data.
 ## Why an additive migration is needed
 
 Single-column FKs guarantee the *existence* of a referenced ID, but not

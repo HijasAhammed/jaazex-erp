@@ -7,6 +7,8 @@ provision protected tenants/roles, execute Stage 2, change Render, merge, or use
 databases based on this document. Independent review and explicit operational approval
 remain required.
 
+**Production migration readiness:** [NO-GO checklist and decision/evidence register](stage2-tenant-migration-production-readiness-checklist.md).
+This source-level proposal and the synthetic CI checks are not an authorization to inspect or modify protected or hosted data.
 ## Scope and evidence boundaries
 
 - Files examined: the five `backend/prisma/migrations/20261021*/migration.sql`
