@@ -1471,12 +1471,22 @@ test('CI trigger guard fills legacy child ownership and blocks foreign reference
         const locked=await holder.$queryRawUnsafe(
           'SELECT id FROM "'+parentTable+'" WHERE id=$1 FOR UPDATE',parentId);
         assert.equal(locked.length,1,'Parent row must be exclusively locked');
-        await assert.rejects(
-          () => modern.$transaction(async contender=>{
+        let contenderError;
+        try {
+          await modern.$transaction(async contender=>{
             await contender.$executeRawUnsafe("SET LOCAL lock_timeout = '350ms'");
             await contender.$executeRawUnsafe(insertSql,...params);
-          },{timeout:3500,maxWait:2000}),lockError,
-          'Concurrent child insert must not bypass locked parent ownership');
+          },{timeout:3500,maxWait:2000});
+        } catch (e) {
+          contenderError=e;
+        }
+        assert(contenderError,
+          'Concurrent child insert unexpectedly completed while the parent FOR UPDATE lock was held');
+        assert(lockError(contenderError),
+          'Expected PostgreSQL lock timeout, got code='+
+          String(contenderError.code)+' pgCode='+
+          String(contenderError.meta?.code)+
+          ' type='+String(contenderError.constructor?.name));
       },{timeout:6000,maxWait:2000});
     }
     const blockedQuoteLineId=randomUUID();
