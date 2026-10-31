@@ -135,3 +135,6 @@ jobs:
         # Reuses the guarded synthetic source-posting regression in a disposable
         # subprocess with alternate generated Client. No finance gate overrides.
         run: node --test --test-name-pattern="actual source-to-ledger methods" backend/tests/ci-prisma-tenant-compatibility.test.cjs
+      - name: Assert old Prisma nested writes fail after hypothetical hard cutover
+        # Negative mixed-version gate: ephemeral CI only, no live schema change.
+        run: node --test --test-name-pattern="old canonical Prisma Client cannot write" backend/tests/ci-prisma-tenant-compatibility.test.cjs

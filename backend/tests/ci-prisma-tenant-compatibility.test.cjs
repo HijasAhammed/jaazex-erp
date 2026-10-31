@@ -712,6 +712,88 @@ test('real quotation and accounting services use candidate Prisma client safely 
       where:{companyId:a.company.id,event:'JOURNAL_ENTRY_UPDATED'},
     }),journalAuditBefore);
 
+
+    // Transaction-bound conversion audit: failure must undo the order, lines,
+    // link and sequence generated before it, not just the audit write.
+    const { AuditService: AuditForConversion } = require('../dist/services/audit.service');
+    const originalConversionAudit = AuditForConversion.log;
+    const initialOrderCount = await ordinary.salesOrder.count({
+      where:{companyId:a.company.id},
+    });
+    const initialAuditCount = await ordinary.auditLog.count({
+      where:{companyId:a.company.id,event:'QUOTATION_CONVERTED_TO_ORDER'},
+    });
+    const initialOrderSequence = await ordinary.tenantSequence.findUnique({
+      where:{companyId_entityType:{companyId:a.company.id,entityType:'SALES_ORDER'}},
+    });
+    AuditForConversion.log = async function(args,tx) {
+      if (args.event === 'QUOTATION_CONVERTED_TO_ORDER') {
+        assert(tx && tx.auditLog,'Conversion must audit inside its transaction');
+        return originalConversionAudit.call(this,{...args,userId:randomUUID()},tx);
+      }
+      return originalConversionAudit.call(this,args,tx);
+    };
+    try {
+      await assert.rejects(
+        () => QuotationService.convertToSalesOrder(a.company.id,a.user.id,qId),
+        /P2003|foreign key constraint|Foreign key/i,
+        'Failed conversion audit must roll back the sale');
+    } finally {
+      AuditForConversion.log = originalConversionAudit;
+    }
+    const quoteAfterFailedConversion = await candidate.quotation.findUniqueOrThrow({
+      where:{id:qId},include:{lines:true},
+    });
+    assert.notEqual(quoteAfterFailedConversion.status,'CONVERTED');
+    assert.equal(quoteAfterFailedConversion.convertedSalesOrderId,null);
+    assert.equal(quoteAfterFailedConversion.lines.length,1);
+    assert.equal(quoteAfterFailedConversion.lines[0].lineTotal.toFixed(2),'20.00');
+    assert.equal(await ordinary.salesOrder.count({where:{companyId:a.company.id}}),
+      initialOrderCount);
+    assert.equal(await ordinary.salesOrderLine.count({
+      where:{salesOrder:{companyId:a.company.id}},
+    }),0);
+    assert.equal(await ordinary.auditLog.count({
+      where:{companyId:a.company.id,event:'QUOTATION_CONVERTED_TO_ORDER'},
+    }),initialAuditCount);
+    const rollbackSequence = await ordinary.tenantSequence.findUnique({
+      where:{companyId_entityType:{companyId:a.company.id,entityType:'SALES_ORDER'}},
+    });
+    assert.equal(rollbackSequence?.lastSequence??null,
+      initialOrderSequence?.lastSequence??null);
+    await assert.rejects(
+      () => QuotationService.convertToSalesOrder(b.company.id,b.user.id,qId),
+      err=>err?.code==='QUOTATION_NOT_FOUND');
+    const converted=await QuotationService.convertToSalesOrder(a.company.id,a.user.id,qId);
+    assert.equal(converted.replayed,false);
+    assert.equal(converted.salesOrder.companyId,a.company.id);
+    assert.equal(converted.salesOrder.lines.length,1);
+    assert.equal(converted.salesOrder.lines[0].productId,a.product.id);
+    assert.equal(converted.salesOrder.totalAmount.toFixed(2),'20.00');
+    const linked = await candidate.quotation.findUniqueOrThrow({where:{id:qId}});
+    assert.equal(linked.status,'CONVERTED');
+    assert.equal(linked.convertedSalesOrderId,converted.salesOrder.id);
+    assert.equal(await ordinary.auditLog.count({
+      where:{companyId:a.company.id,event:'QUOTATION_CONVERTED_TO_ORDER'},
+    }),initialAuditCount+1);
+    const generatedSequence=await ordinary.tenantSequence.findUniqueOrThrow({
+      where:{companyId_entityType:{companyId:a.company.id,entityType:'SALES_ORDER'}},
+    });
+    const replay=await QuotationService.convertToSalesOrder(a.company.id,a.user.id,qId);
+    assert.equal(replay.replayed,true);
+    assert.equal(replay.salesOrder.id,converted.salesOrder.id);
+    assert.equal(await ordinary.salesOrder.count({where:{companyId:a.company.id}}),
+      initialOrderCount+1);
+    assert.equal(await ordinary.salesOrderLine.count({
+      where:{salesOrder:{companyId:a.company.id}},
+    }),1);
+    assert.equal(await ordinary.auditLog.count({
+      where:{companyId:a.company.id,event:'QUOTATION_CONVERTED_TO_ORDER'},
+    }),initialAuditCount+1);
+    assert.equal((await ordinary.tenantSequence.findUniqueOrThrow({
+      where:{companyId_entityType:{companyId:a.company.id,entityType:'SALES_ORDER'}},
+    })).lastSequence,generatedSequence.lastSequence,'Conversion replay must not advance sequence');
+
     assert.equal(await ordinary.quotation.count({where:{companyId:b.company.id}}),0);
     assert.equal(await ordinary.journalEntry.count({where:{companyId:b.company.id}}),0);
     assert.equal(await ordinary.auditLog.count({where:{companyId:b.company.id}}),0);
@@ -828,4 +910,76 @@ test('actual source-to-ledger methods persist candidate nested tenant lines with
     assert.equal(fs.readFileSync('backend/src/services/quotation.service.ts','utf8'),canonicalQuote);
     await prisma.$disconnect();
   }
+});
+
+test('old canonical Prisma Client cannot write nested children after CI-only NOT NULL cutover', async () => {
+  // Reproduce mixed-version failure in the ephemeral CI DB only.
+  const { randomUUID }=require('node:crypto');
+  const { prisma }=require('../dist/config/database');
+  try {
+    const fks=await prisma.$queryRawUnsafe(
+      "SELECT conname,convalidated FROM pg_constraint WHERE conname IN ("+
+      "'ci_line_quote_tenant_fkey','ci_line_product_tenant_fkey',"+
+      "'ci_jline_journal_tenant_fkey','ci_jline_account_tenant_fkey')");
+    assert.equal(fks.length,4);
+    assert(fks.every(x=>x.convalidated));
+    const cols=await prisma.$queryRawUnsafe(
+      "SELECT c.relname,a.attnotnull FROM pg_attribute a "+
+      "JOIN pg_class c ON c.oid=a.attrelid "+
+      "WHERE c.relname IN ('quotation_lines','journal_lines') AND a.attname='companyId'");
+    assert.equal(cols.length,2);
+    assert(cols.every(x=>x.attnotnull));
+    const tag=randomUUID().replaceAll('-','').toUpperCase();
+    const role=await prisma.role.create({data:{
+      name:'CI_OLD_MODEL_'+tag,isSystem:false,
+    }});
+    const company=await prisma.company.create({data:{
+      companyCode:'CI-OLD-MODEL-'+tag,name:'Fictional old schema test',
+      country:'INDIA',currency:'INR',status:'ACTIVE',
+    }});
+    const user=await prisma.user.create({data:{
+      companyId:company.id,roleId:role.id,
+      email:'ci-old-'+tag.toLowerCase()+'@ci.invalid',
+      fullName:'Fictional old client user',passwordHash:'CI_NON_LOGIN_FIXTURE',status:'ACTIVE',
+    }});
+    const customer=await prisma.customer.create({data:{
+      companyId:company.id,customerCode:'CI-OLD-C-'+tag,
+      name:'Fictional old client customer',country:'INDIA',currency:'INR',
+    }});
+    const category=await prisma.productCategory.create({data:{
+      companyId:company.id,code:'CIOLD',name:'Old client products',
+    }});
+    const unit=await prisma.unitOfMeasure.create({data:{
+      companyId:company.id,code:'PCS',name:'Pieces',symbol:'pcs',
+    }});
+    const product=await prisma.product.create({data:{
+      companyId:company.id,categoryId:category.id,unitId:unit.id,
+      sku:'CI-OLD-P-'+tag,name:'Fictional product',currency:'INR',
+      productType:'GOODS',isStockTracked:false,
+    }});
+    const account=await prisma.account.create({data:{
+      companyId:company.id,code:'OLD'+tag.slice(0,12),
+      name:'Old client account',type:'ASSET',isGroup:false,isActive:true,
+    }});
+    const constraintError=e=>/P2011|23502|Null constraint|null value|not-null/i
+      .test(String(e?.code)+' '+String(e?.message)+' '+String(e?.meta?.message));
+    await assert.rejects(()=>prisma.quotation.create({data:{
+      companyId:company.id,quotationNumber:'CI-OLD-Q-'+tag,
+      customerId:customer.id,createdByUserId:user.id,status:'DRAFT',
+      currency:'INR',subtotal:'1.00',totalAmount:'1.00',
+      lines:{create:[{productId:product.id,quantity:'1.0000',
+        unitPrice:'1.00',lineTotal:'1.00'}]},
+    }}),constraintError,'Old nested quotation create must fail NOT NULL');
+    await assert.rejects(()=>prisma.journalEntry.create({data:{
+      companyId:company.id,entryNumber:'CI-OLD-J-'+tag,
+      entryDate:new Date('2026-10-20T00:00:00.000Z'),
+      status:'DRAFT',currency:'INR',description:'Fictional old client journal',
+      totalDebit:'1.00',totalCredit:'0.00',createdById:user.id,
+      lines:{create:[{accountId:account.id,debit:'1.00',credit:'0.00'}]},
+    }}),constraintError,'Old nested journal create must fail NOT NULL');
+    assert.equal(await prisma.quotation.count({where:{companyId:company.id}}),0);
+    assert.equal(await prisma.journalEntry.count({where:{companyId:company.id}}),0);
+    assert.equal(await prisma.auditLog.count({where:{companyId:company.id}}),0);
+    console.log('Old Prisma Client confirmed incompatible with child companyId NOT NULL cutover.');
+  } finally {await prisma.$disconnect();}
 });

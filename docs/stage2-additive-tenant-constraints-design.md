@@ -509,6 +509,56 @@ mixed-version writers, concurrency, performance/locks and protected
 Stage 2 authorization. No hosted database, Render, production
 finance policy or pinned migration is modified.
 
+## Conversion audit rollback and old-client cutover rehearsal
+
+Disposable CI now invokes the unchanged real quotation conversion service with a
+generated candidate Prisma Client. An invalid audit user FK is injected after
+tentative sales-order, line, sequence and quotation-link writes. The test must
+confirm the entire transaction rolls back; then it verifies a successful
+conversion and one idempotent replay, no duplicate order/line/audit/sequence,
+and rejection of another tenant's quotation ID.
+
+A second negative test uses the actual OLD generated Prisma Client to attempt
+ordinary nested quotation and journal writes after the temporary CI schema
+has NOT NULL child company IDs and composite FKs. It must fail atomically.
+Passing that test proves a compatibility blocker, NOT that a live cutover is safe.
+
+## Historical backfill and locking risks — proposed rollout review only
+
+1. Before touching any protected environment, obtain independently approved
+read-only counts for orphan children, mismatched parent/child company identity,
+products/accounts in other companies, null fields, duplicate candidate keys,
+active clients, schema/migration drift and actual table sizes. CI data is synthetic
+and cannot substitute for a real historical preflight.
+2. Stage nullable child tenant columns, add an independently tested compatible
+writer path or narrowly reviewed database mechanism, and prove both OLD and NEW
+application versions can coexist WITHOUT producing null or wrong-company lines.
+Do not infer tenants from referenced products or accounts; derive from quotation
+or journal header. A legacy Prisma Client cannot supply child companyId.
+3. Backfill by parent ID in controlled bounded batches, with row counts and
+high-water-mark reconciliation. Fail closed on orphan, null or mismatched data.
+Capture writes arriving during backfill and repeat consistency checks before
+enforcing any non-null requirement.
+4. Composite parent unique keys and FK indexes need individually reviewed
+PostgreSQL DDL, lock_timeout, statement_timeout, active transaction/pool load,
+deadlock and rollback/recovery criteria. CREATE INDEX CONCURRENTLY (when justified)
+does not run inside a normal transaction and can leave invalid indexes on failure.
+Staging NOT VALID then VALIDATE CONSTRAINT can reduce some lock impact but
+does NOT mean no locking. SET NOT NULL may scan and require strong locks.
+5. Hard-cutover companyId NOT NULL only after all old clients, workers and
+background jobs are drained or an approved compatibility mechanism is verified.
+CI explicitly demonstrates old nested writers FAIL against this stricter schema.
+An application rollback alone would break after hard cutover. Rehearse database
+rollback, traffic gating, instrumentation and operator stop/restore decisions.
+6. Preserve checked-in migrations, checksums and the protected Stage 2 13-vs-18
+guard mismatch. Never change migration pins, protected browser states, DB roles,
+grants or Render as part of this planning-only review.
+
+Separate gate: convertedSalesOrderId nullable composite FK with PostgreSQL
+column-scoped ON DELETE SET NULL must receive Prisma and runtime review.
+Blanket composite SetNull risks nullifying mandatory companyId.
+
+These are proposed steps and open sign-offs, NOT an approved migration.
 ## Required independent sign-offs
 
 1. Database model + DDL compatibility review, covering original
