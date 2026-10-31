@@ -147,3 +147,7 @@ jobs:
         # Verifies legacy null writes, candidate ownership, hostile old write
         # and backfill constraints. No protected data or hosted migrations.
         run: node --test --test-name-pattern="nullable mixed-version phase" backend/tests/ci-prisma-tenant-compatibility.test.cjs
+      - name: Rehearse legacy tenant guard for nullable and NOT NULL child columns
+        # Final ephemeral-only guard trial after previous CI FK/backfill work.
+        # Uses fictional records + temporary triggers; no protected DB/migration.
+        run: node --test --test-name-pattern="CI trigger guard fills legacy child ownership" backend/tests/ci-prisma-tenant-compatibility.test.cjs

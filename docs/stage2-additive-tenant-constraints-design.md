@@ -598,6 +598,32 @@ composite FK DOES NOT make mixed-version traffic tenant-safe. Explicit
 write compatibility/DB enforcement, ongoing orphan/mismatch scans and
 an owner-approved old-worker drain are prerequisites for any final
 NOT NULL cutover. All tests use fictional CI data, not hosted records.
+## Disposable trigger-based legacy writer safeguard — candidate only
+
+A final isolated GitHub Actions CI step installs a candidate PostgreSQL
+`BEFORE INSERT OR UPDATE` trigger on each quotation and journal line
+table, using a single temporary CI-only function. The trigger looks up
+the authoritative quotation/journal parent with `FOR KEY SHARE`, fills
+missing tenant IDs on legacy INSERT, rejects explicit wrong tenant IDs
+and refuses updates that change a line's tenant or parent identity.
+Existing validated composite product/account FKs enforce the referenced
+resource owner after the trigger fills companyId, closing the nullable
+`MATCH SIMPLE` hole demonstrated by the earlier negative case.
+
+The trial creates fictional tenants and uses both the unchanged old
+Prisma Client and the generated candidate Client; checks physical
+child tenant ownership; verifies rejection and rollback of foreign
+product/account references and raw tenant/reparent tampering; restores
+NOT NULL while the guard is active and confirms valid old writes still
+work. It then removes the CI-only triggers and confirms the legacy
+writer once again fails under NOT NULL without a guard.
+
+**This is not an approved production trigger or live migration.**
+Concurrency, lock contention, exception handling, privilege boundaries,
+schema drift, integrity of pre-existing null rows, mixed workers and
+rollback/restore must receive a separate owner-approved review.
+Canonical Prisma and migration history, Render, protected Stage 2
+and tax/expense posting policies remain unchanged.
 ## Required independent sign-offs
 
 1. Database model + DDL compatibility review, covering original

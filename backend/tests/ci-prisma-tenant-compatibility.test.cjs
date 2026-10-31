@@ -1209,3 +1209,222 @@ test('nullable mixed-version phase needs parent-based backfill and old-writer dr
     await old.$disconnect();
   }
 });
+
+test('CI trigger guard fills legacy child ownership and blocks foreign references', async () => {
+  // Exact CI PostgreSQL guards are asserted at module load, before any DDL.
+  const {randomUUID}=require('node:crypto');
+  const {prisma:old}=require('../dist/config/database');
+  const originalSchema=fs.readFileSync('backend/prisma/schema.prisma','utf8');
+  const temp=fs.mkdtempSync(path.join(path.resolve('backend'),'.ci-legacy-trigger-'));
+  let modern;
+  try {
+    const fks=await old.$queryRawUnsafe(
+      "SELECT conname,convalidated FROM pg_constraint WHERE conname IN ("+
+      "'ci_line_quote_tenant_fkey','ci_line_product_tenant_fkey',"+
+      "'ci_jline_journal_tenant_fkey','ci_jline_account_tenant_fkey')");
+    assert.equal(fks.length,4,'All tested composite child FKs must exist');
+    assert(fks.every(x=>x.convalidated));
+    const columns=await old.$queryRawUnsafe(
+      "SELECT c.relname,a.attnotnull FROM pg_attribute a JOIN pg_class c "+
+      "ON c.oid=a.attrelid WHERE c.relname IN ('quotation_lines','journal_lines') "+
+      "AND a.attname='companyId'");
+    assert.equal(columns.length,2);
+    assert(columns.every(x=>x.attnotnull),'Start after earlier hard-cutover rehearsal');
+    const prior=await old.$queryRawUnsafe(
+      "SELECT count(*)::integer AS n FROM pg_trigger WHERE tgname IN "+
+      "('ci_legacy_quotation_line_owner','ci_legacy_journal_line_owner')");
+    assert.equal(prior[0].n,0);
+
+    // Atomic DDL ensures there is no gap between guard installation and
+    // allowing NULL tenant columns. Parent rows are locked FOR KEY SHARE;
+    // the existing validated composite FKs enforce product/account owners.
+    const guardFunction="CREATE FUNCTION public.ci_legacy_child_tenant_guard()\nRETURNS trigger LANGUAGE plpgsql SECURITY INVOKER\nSET search_path = pg_catalog, public\nAS $ci_guard$\nDECLARE parent_company text;\nBEGIN\n  IF TG_TABLE_NAME = 'quotation_lines' THEN\n    SELECT q.\"companyId\" INTO parent_company\n      FROM public.quotations q WHERE q.id = NEW.\"quotationId\" FOR KEY SHARE;\n    IF TG_OP = 'UPDATE' AND\n       (NEW.\"quotationId\" IS DISTINCT FROM OLD.\"quotationId\" OR\n        NEW.\"companyId\" IS DISTINCT FROM OLD.\"companyId\") THEN\n      RAISE EXCEPTION 'quotation line owner cannot change' USING ERRCODE='23514';\n    END IF;\n  ELSIF TG_TABLE_NAME = 'journal_lines' THEN\n    SELECT j.\"companyId\" INTO parent_company\n      FROM public.journal_entries j WHERE j.id = NEW.\"journalEntryId\" FOR KEY SHARE;\n    IF TG_OP = 'UPDATE' AND\n       (NEW.\"journalEntryId\" IS DISTINCT FROM OLD.\"journalEntryId\" OR\n        NEW.\"companyId\" IS DISTINCT FROM OLD.\"companyId\") THEN\n      RAISE EXCEPTION 'journal line owner cannot change' USING ERRCODE='23514';\n    END IF;\n  ELSE\n    RAISE EXCEPTION 'unsupported tenant guard table' USING ERRCODE='23514';\n  END IF;\n  IF parent_company IS NULL THEN\n    RAISE EXCEPTION 'owning parent missing' USING ERRCODE='23503';\n  END IF;\n  IF NEW.\"companyId\" IS NULL THEN\n    NEW.\"companyId\" := parent_company;\n  ELSIF NEW.\"companyId\" <> parent_company THEN\n    RAISE EXCEPTION 'child tenant mismatch' USING ERRCODE='23514';\n  END IF;\n  RETURN NEW;\nEND;\n$ci_guard$;";
+    await old.$transaction(async tx => {
+      await tx.$executeRawUnsafe(guardFunction);
+      await tx.$executeRawUnsafe(
+        'CREATE TRIGGER ci_legacy_quotation_line_owner '+
+        'BEFORE INSERT OR UPDATE ON "quotation_lines" FOR EACH ROW '+
+        'EXECUTE FUNCTION public.ci_legacy_child_tenant_guard()');
+      await tx.$executeRawUnsafe(
+        'CREATE TRIGGER ci_legacy_journal_line_owner '+
+        'BEFORE INSERT OR UPDATE ON "journal_lines" FOR EACH ROW '+
+        'EXECUTE FUNCTION public.ci_legacy_child_tenant_guard()');
+      await tx.$executeRawUnsafe(
+        'ALTER TABLE "quotation_lines" ALTER COLUMN "companyId" DROP NOT NULL');
+      await tx.$executeRawUnsafe(
+        'ALTER TABLE "journal_lines" ALTER COLUMN "companyId" DROP NOT NULL');
+    },{timeout:15000});
+
+    // Build the alternate Client from temporary shadow schema, never
+    // modifying @prisma/client or the canonical Prisma source.
+    const gen='  provider = "prisma-client-js"';
+    const candidate=buildCandidateSchema();
+    assert.equal(candidate.split(gen).length,2);
+    const clientPath=path.join(temp,'generated-client');
+    const schemaPath=path.join(temp,'schema.prisma');
+    fs.writeFileSync(schemaPath,candidate.replace(gen,
+      gen+'\n  output = '+JSON.stringify(clientPath.replaceAll('\\','/'))));
+    execFileSync(path.resolve('node_modules/.bin/prisma'),['generate','--schema',schemaPath],{
+      env:process.env,encoding:'utf8',timeout:120000,stdio:['ignore','pipe','pipe'],
+    });
+    const {PrismaClient}=require(clientPath);
+    modern=new PrismaClient({datasources:{db:{url:process.env.TEST_DATABASE_URL}}});
+    await modern.$connect();
+
+    const tag=randomUUID().replaceAll('-','').toUpperCase();
+    const role=await old.role.create({data:{
+      name:'CI_LEGACY_GUARD_'+tag,isSystem:false,
+    }});
+    async function tenant(which){
+      const company=await old.company.create({data:{
+        companyCode:'CI-GUARD-'+which+'-'+tag,name:'Fictional guard '+which,
+        country:'INDIA',currency:'INR',status:'ACTIVE',
+      }});
+      const user=await old.user.create({data:{
+        companyId:company.id,roleId:role.id,
+        email:'ci-guard-'+which+'-'+tag.toLowerCase()+'@ci.invalid',
+        fullName:'Fictional guard user '+which,
+        passwordHash:'CI_NON_LOGIN_FIXTURE',status:'ACTIVE',
+      }});
+      const customer=await old.customer.create({data:{
+        companyId:company.id,customerCode:'CI-GUARD-C-'+which+'-'+tag,
+        name:'Fictional guard customer '+which,country:'INDIA',currency:'INR',
+      }});
+      const category=await old.productCategory.create({data:{
+        companyId:company.id,code:'GRD'+which,name:'Fictional guard catalog',
+      }});
+      const unit=await old.unitOfMeasure.create({data:{
+        companyId:company.id,code:'PCS',name:'Pieces',symbol:'pcs',
+      }});
+      const product=await old.product.create({data:{
+        companyId:company.id,categoryId:category.id,unitId:unit.id,
+        sku:'CI-GUARD-P-'+which+'-'+tag,name:'Fictional guard product',
+        currency:'INR',productType:'GOODS',isStockTracked:false,
+      }});
+      const account=await old.account.create({data:{
+        companyId:company.id,code:'GD'+which+tag.slice(0,13),
+        name:'Fictional guard account',type:'ASSET',isGroup:false,
+      }});
+      return {company,user,customer,product,account};
+    }
+    const a=await tenant('A'),b=await tenant('B');
+    const errForeign=e=>/P2003|P2010|23503|23514|foreign key|child tenant|owner cannot change/i
+      .test(String(e?.code)+' '+String(e?.meta?.code)+' '+String(e?.message));
+    async function quote(orm,tenant,prod,suffix){
+      return orm.quotation.create({data:{
+        companyId:tenant.company.id,quotationNumber:'CI-GUARD-Q-'+suffix+'-'+tag,
+        customerId:tenant.customer.id,createdByUserId:tenant.user.id,
+        status:'DRAFT',currency:'INR',subtotal:'1.00',totalAmount:'1.00',
+        lines:{create:[{productId:prod.id,quantity:'1.0000',
+          unitPrice:'1.00',lineTotal:'1.00'}]},
+      },include:{lines:true}});
+    }
+    async function journal(orm,tenant,acct,suffix){
+      return orm.journalEntry.create({data:{
+        companyId:tenant.company.id,entryNumber:'CI-GUARD-J-'+suffix+'-'+tag,
+        entryDate:new Date('2026-10-20T00:00:00.000Z'),
+        createdById:tenant.user.id,status:'DRAFT',currency:'INR',
+        description:'Fictional guarded manual journal',
+        totalDebit:'1.00',totalCredit:'0.00',
+        lines:{create:[{accountId:acct.id,debit:'1.00',credit:'0.00'}]},
+      },include:{lines:true}});
+    }
+
+    const oldQ=await quote(old,a,a.product,'LEGACY');
+    const oldJ=await journal(old,a,a.account,'LEGACY');
+    const newQ=await quote(modern,a,a.product,'MODERN');
+    const newJ=await journal(modern,a,a.account,'MODERN');
+    assert.equal(newQ.lines[0].companyId,a.company.id);
+    assert.equal(newJ.lines[0].companyId,a.company.id);
+    const physicalQuotes=await old.$queryRawUnsafe(
+      'SELECT "companyId" AS tenant FROM "quotation_lines" WHERE "quotationId" IN ($1,$2)',
+      oldQ.id,newQ.id);
+    const physicalJournals=await old.$queryRawUnsafe(
+      'SELECT "companyId" AS tenant FROM "journal_lines" WHERE "journalEntryId" IN ($1,$2)',
+      oldJ.id,newJ.id);
+    assert.equal(physicalQuotes.length,2);
+    assert.equal(physicalJournals.length,2);
+    assert([...physicalQuotes,...physicalJournals].every(x=>x.tenant===a.company.id));
+    const countNull=async()=>old.$queryRawUnsafe(
+      'SELECT (SELECT count(*)::integer FROM "quotation_lines" WHERE "companyId" IS NULL) AS q,'+
+      '(SELECT count(*)::integer FROM "journal_lines" WHERE "companyId" IS NULL) AS j');
+    assert.deepEqual(await countNull(),[{q:0,j:0}]);
+    const beforeQuote=await old.quotation.count({where:{companyId:a.company.id}});
+    const beforeJournal=await old.journalEntry.count({where:{companyId:a.company.id}});
+
+    // Nullable and guarded legacy writes must now fail cross-tenant
+    // product/account references BEFORE inserting the child.
+    await assert.rejects(()=>quote(old,a,b.product,'CROSS'),errForeign);
+    await assert.rejects(()=>journal(old,a,b.account,'CROSS'),errForeign);
+    assert.equal(await old.quotation.count({where:{companyId:a.company.id}}),beforeQuote);
+    assert.equal(await old.journalEntry.count({where:{companyId:a.company.id}}),beforeJournal);
+
+    // Direct SQL tenant tampering, blanking the owner, reparenting a line,
+    // and changing a journal account to another company must fail closed.
+    await assert.rejects(()=>old.$executeRawUnsafe(
+      'UPDATE "quotation_lines" SET "companyId"=$1 WHERE id=$2',
+      b.company.id,oldQ.lines[0].id),errForeign);
+    await assert.rejects(()=>old.$executeRawUnsafe(
+      'UPDATE "journal_lines" SET "companyId"=NULL WHERE id=$1',
+      oldJ.lines[0].id),errForeign);
+    const another=await old.quotation.create({data:{
+      companyId:a.company.id,quotationNumber:'CI-GUARD-Q-PARENT-'+tag,
+      customerId:a.customer.id,createdByUserId:a.user.id,status:'DRAFT',
+    }});
+    await assert.rejects(()=>old.$executeRawUnsafe(
+      'UPDATE "quotation_lines" SET "quotationId"=$1 WHERE id=$2',
+      another.id,oldQ.lines[0].id),errForeign);
+    await assert.rejects(()=>old.$executeRawUnsafe(
+      'UPDATE "journal_lines" SET "accountId"=$1 WHERE id=$2',
+      b.account.id,oldJ.lines[0].id),errForeign);
+    const stable=await modern.quotation.findUniqueOrThrow({
+      where:{id:oldQ.id},include:{lines:true},
+    });
+    assert.equal(stable.lines.length,1);
+    assert.equal(stable.lines[0].companyId,a.company.id);
+    assert.equal(stable.lines[0].productId,a.product.id);
+    assert.deepEqual(await countNull(),[{q:0,j:0}]);
+    assert.equal(await old.auditLog.count({
+      where:{companyId:{in:[a.company.id,b.company.id]}},
+    }),0);
+
+    // Hard cutover with trigger installed still allows legacy writes.
+    await old.$executeRawUnsafe(
+      'ALTER TABLE "quotation_lines" ALTER COLUMN "companyId" SET NOT NULL');
+    await old.$executeRawUnsafe(
+      'ALTER TABLE "journal_lines" ALTER COLUMN "companyId" SET NOT NULL');
+    const hardQuote=await quote(old,a,a.product,'HARD');
+    const hardJournal=await journal(old,a,a.account,'HARD');
+    const hardRows=await old.$queryRawUnsafe(
+      'SELECT "companyId" FROM "quotation_lines" WHERE "quotationId"=$1',
+      hardQuote.id);
+    assert.deepEqual(hardRows,[{companyId:a.company.id}]);
+    assert.equal((await old.$queryRawUnsafe(
+      'SELECT "companyId" FROM "journal_lines" WHERE "journalEntryId"=$1',
+      hardJournal.id))[0].companyId,a.company.id);
+    await assert.rejects(()=>quote(old,a,b.product,'HARD-FOREIGN'),errForeign);
+
+    // Revert the CI-only guard to demonstrate legacy breakage returns
+    // without it; never allow a blind app rollback after NOT NULL cutover.
+    await old.$transaction(async tx => {
+      await tx.$executeRawUnsafe(
+        'DROP TRIGGER ci_legacy_quotation_line_owner ON "quotation_lines"');
+      await tx.$executeRawUnsafe(
+        'DROP TRIGGER ci_legacy_journal_line_owner ON "journal_lines"');
+      await tx.$executeRawUnsafe(
+        'DROP FUNCTION public.ci_legacy_child_tenant_guard()');
+    },{timeout:15000});
+    await assert.rejects(()=>quote(old,a,a.product,'NO-GUARD'),
+      e=>/P2011|23502|Null constraint|null value|not-null/i.test(
+        String(e?.code)+' '+String(e?.message)+' '+String(e?.meta?.message)));
+    assert.equal(await old.quotation.count({where:{companyId:a.company.id}}),
+      beforeQuote+2);
+    console.log('CI-only trigger: old and new writes owned, foreign refs refused, old hard-cutover compatibility trial PASS.');
+  } finally {
+    if(modern)await modern.$disconnect();
+    fs.rmSync(temp,{recursive:true,force:true});
+    assert.equal(fs.readFileSync('backend/prisma/schema.prisma','utf8'),
+      originalSchema,'Canonical Prisma schema must not change');
+    await old.$disconnect();
+  }
+});
