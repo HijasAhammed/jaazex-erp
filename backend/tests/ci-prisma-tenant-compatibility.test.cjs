@@ -777,11 +777,22 @@ test('actual source-to-ledger methods persist candidate nested tenant lines with
     // A nested node --test MUST start clean, or it can silently do no work.
     const childEnv={...process.env};
     delete childEnv.NODE_TEST_CONTEXT;
-    const out=execFileSync(process.execPath,[
-      '--require',preload,'--test','--test-concurrency=1',
-      'backend/tests/postgres-ledger-source-posting.test.cjs',
-    ],{cwd:process.cwd(),env:childEnv,encoding:'utf8',timeout:180000,
-      stdio:['ignore','pipe','pipe']});
+    let out;
+    try {
+      out=execFileSync(process.execPath,[
+        '--require',preload,'--test','--test-concurrency=1',
+        'backend/tests/postgres-ledger-source-posting.test.cjs',
+      ],{cwd:process.cwd(),env:childEnv,encoding:'utf8',timeout:180000,
+        stdio:['ignore','pipe','pipe']});
+    } catch (e) {
+      // Surface only the failing test diagnostics: never dump CI env, URLs,
+      // arbitrary output, tokens or full database logs.
+      const output=String(e.stdout||'')+'\n'+String(e.stderr||'');
+      const bad=output.split('\n').filter(line =>
+        /not ok|error:|failureType|PrismaClient|AssertionError|P20[0-9]{2}|ERR_|Expected values|Actual|does not exist|# fail|Cannot read/i.test(line)
+      ).slice(-24);
+      throw new Error('Isolated source suite failed (selected diagnostics): '+bad.join(' | ').slice(0,3500));
+    }
     assert.match(out,/# tests? 1\b|# pass 1\b/,
       'The isolated source-posting child must execute its actual test');
     assert.match(out,/# fail 0\b/,
