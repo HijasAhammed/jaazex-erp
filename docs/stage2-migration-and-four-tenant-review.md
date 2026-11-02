@@ -159,6 +159,32 @@ HTTP. Neither action changes the three-fixture protected browser initializer.
   through a fresh browser profile, and that a restricted user remains
   blocked. Never export real tokens, session cookies or passwords.
 
+## Four-scenario metadata versus observed acceptance evidence (2026-11-02)
+
+The planning-only regression at `backend/tests/browser-acceptance-launcher.test.cjs`
+compares synthetic scenario descriptors to the expected country, currency,
+registration flags, role and `ledgerCompanyId`/`ledgerCurrency` fields. Those
+fields are **self-declared test metadata**. Passing that test does **not**
+establish that a persisted user has the intended grants, that tax records
+exist, or that journal/stock data belongs to the claimed company. The
+independent disposable PostgreSQL accounting-fixture test exercises some
+persisted four-company records, but remains neither the protected fixture
+initializer nor a signed real-browser acceptance result.
+
+A separately authorized real acceptance design must reconcile *observed*
+company, actor/role/grant, subscription/module, tax-config, inventory,
+journal/audit and report records against the declared scenario identities.
+It must reject duplicate identities, missing/foreign associations, currency
+drift, incorrect unregistered India tax treatment, elevated restricted-user
+privileges and missing posting-audit evidence. Evidence must include
+redacted IDs/digests, expected/actual values, exact source SHA, migration
+fingerprint, collection time and independent review. Do not use synthetic
+metadata equivalence as a substitute for observed records.
+
+The protected launcher still pins 13 migrations and three fixtures. No
+approval to repin, create four protected fixtures, connect to a protected
+database, execute browser acceptance, or deploy is implied.
+
 ## Readiness / authorization decision
 
 **SCHEMA RELATION REVIEW: OPEN. FOURTH PROTECTED FIXTURE: NOT CREATED.
