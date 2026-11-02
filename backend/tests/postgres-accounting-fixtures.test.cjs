@@ -220,6 +220,33 @@ test('four fictional CI company scenarios preserve tax flags and tenant-scoped a
   });
   const audits = await prisma.auditLog.findMany({ where: { companyId: { in: companyIds } } });
   assert.equal(journals.length, 2, 'Rejected/replayed entries cannot create duplicate journals');
+  // Reconcile the exact journal population against all four persisted scenarios.
+  // A correct global total alone could conceal a journal under the wrong company.
+  assert.deepEqual(
+    journals.map(j => j.companyId).sort(),
+    [india.company.id, uae.company.id].sort(),
+    'Only the reviewed unregistered-India and UAE scenarios may have journal rows',
+  );
+  for (const scenarioKey of ['india-registered', 'india-restricted']) {
+    const fixture = scenarios.get(scenarioKey);
+    assert(fixture, 'Missing negative-control tenant ' + scenarioKey);
+    assert.equal(await prisma.journalEntry.count({
+      where: { companyId: fixture.company.id },
+    }), 0, scenarioKey + ' must not inherit another company journal');
+    assert.equal(await prisma.companyAccountMapping.count({
+      where: { companyId: fixture.company.id },
+    }), 0, scenarioKey + ' must not inherit another company account mapping');
+    assert.equal(await prisma.accountingPeriod.count({
+      where: { companyId: fixture.company.id },
+    }), 0, scenarioKey + ' must not inherit another company accounting period');
+    assert.equal(audits.filter(a => a.companyId === fixture.company.id &&
+      a.event === 'JOURNAL_ENTRY_POSTED').length, 0,
+      scenarioKey + ' must not inherit posting audit records');
+  }
+  assert.equal(await prisma.userPermissionGrant.count({
+    where: { userId: { in: [...scenarios.values()].map(f => f.user.id) } },
+  }), 0, 'No four-scenario user may acquire an unintended permission');
+
   const ledger = validateLedgerSnapshot({
     companies: [...scenarios.values()].map(f => ({ id: f.company.id, currency: f.company.currency })),
     accounts: await prisma.account.findMany({
