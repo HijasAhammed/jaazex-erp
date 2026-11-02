@@ -574,6 +574,54 @@ SELECT count(*) FILTER (
 FROM payment_links;
 ~~~
 
+
+### S04 — supplier split allocations and unmodelled reversal signals
+
+*Requires migration 18.* More than one positive supplier payment on
+the same invoice is **normal**; the split-invoice count is *informational*,
+not an anomaly. A negative or zero payment is a **review flag**, never
+proof of a lawful refund or credit note: the present SupplierPayment
+model has **no explicit reversal status or reversal-document link**.
+A net-zero reversal-like pair may fool S03 arithmetic; S04 reports
+the signed inputs separately. Invoices marked PAID despite remaining
+balance, PARTIALLY_PAID without a positive partial balance, or DRAFT /
+CANCELLED with payments require historical and policy review.
+
+~~~sql
+WITH allocation AS (
+  SELECT bi.id,
+         bi.status, bi."totalAmount" AS total,
+         bi."paidAmount" AS recorded_paid,
+         bi."balanceAmount" AS recorded_balance,
+         count(p.id) AS payment_count,
+         count(p.id) FILTER (WHERE p.amount < 0) AS negative_count,
+         count(p.id) FILTER (WHERE p.amount = 0) AS zero_count
+  FROM public."SupplierInvoice" bi
+  LEFT JOIN public."SupplierPayment" p
+    ON p."supplierInvoiceId" = bi.id
+  GROUP BY bi.id
+)
+SELECT coalesce(sum(negative_count),0) AS negative_reversal_like_payments,
+       coalesce(sum(zero_count),0) AS zero_payment_records,
+       count(*) FILTER (
+         WHERE payment_count > 1
+       ) AS split_allocation_invoices,
+       count(*) FILTER (
+         WHERE payment_count > 0
+           AND status IN ('DRAFT','CANCELLED')
+       ) AS payments_on_draft_or_cancelled,
+       count(*) FILTER (
+         WHERE status = 'PAID'
+           AND (recorded_balance <> 0 OR recorded_paid <> total)
+       ) AS paid_status_amount_mismatch,
+       count(*) FILTER (
+         WHERE status = 'PARTIALLY_PAID'
+           AND (recorded_paid <= 0 OR recorded_balance <= 0
+             OR recorded_paid >= total)
+       ) AS partial_status_amount_mismatch
+FROM allocation;
+~~~
+
 ### P01 — period closer identity
 
 *Requires migration 17.* `closedById` is optional.
@@ -705,7 +753,7 @@ A guarded acceptance test at
 **these exact SQL templates** from the Markdown packet and, after
 synthetic fixtures plus exactly 18 checked-in migrations, runs
 \`EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON)\` and SELECT results for
-C01–C04, Q01–Q02, A01–A02, J01–J03, S01–S03, P01, M01–M02. The test runs
+C01–C04, Q01–Q02, A01–A02, J01–J03, S01–S04, P01, M01–M02. The test runs
 *before* proposed CI-only composite constraints/child company columns.
 It rejects unexpected migration states, changed SQL IDs, missing
 required tables, writable/multi-statement query text and results with
@@ -833,10 +881,26 @@ coherent UTC order and explicit writer isolation. Its result is only
 Missing references, stale/pending placeholders, original destination
 reuse, connected production writers, self-review and impossible
 timestamps are blocked. No backup or restore is performed.
+## Split allocations and reversal-like inputs — review only
+
+The extra S04 check differentiates a legitimate **two-payment split**
+from unsupported negative/zero supplier payment entries, and flags
+PAID, PARTIALLY_PAID, DRAFT and CANCELLED invoice settlement states
+for independent historical review. The canonical supplier payment
+table contains no explicit refund/reversal lifecycle model; a negative
+payment is **not** evidence of an authorized refund and S04 must never
+be used to create one.
+
+Disposable CI proves that a 4 + 2 payment split on a 20-unit invoice
+with paid amount 6 is not flagged, whereas a contrived -2 + 2
+signed pair **still looks balanced to S03** but S04 reports the
+negative payment. Each simulated inconsistency is restored in a
+deliberately rolled-back transaction. No settlement/reversal endpoint
+or finance recognition policy is changed.
 ## 4. Redacted result and independent sign-off template
 
 Capture one record per query ID (**C01-C04, Q01-Q02, A01-A02,
-J01-J03, S01-S03, P01, M01-M02, F01**) without raw customer, user, supplier,
+J01-J03, S01-S04, P01, M01-M02, F01**) without raw customer, user, supplier,
 account or finance identifiers in GitHub.
 
 | Field | Value |

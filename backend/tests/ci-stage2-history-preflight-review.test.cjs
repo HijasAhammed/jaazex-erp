@@ -23,7 +23,7 @@ after(async()=>{await prisma.$disconnect();});
 
 const packet=path.resolve('docs/stage2-tenant-history-readonly-preflight-review.md');
 const executable=['C01','C02','C03','C04','Q01','Q02','A01','A02',
-  'J01','J02','J03','S01','S02','S03','P01','M01','M02'];
+  'J01','J02','J03','S01','S02','S03','S04','P01','M01','M02'];
 const futureOnly='F01';
 const all=[...executable,futureOnly];
 
@@ -61,10 +61,10 @@ function extractReviewQueries(markdown){
   return sql;
 }
 
-test('source packet includes 17 read-only 18-migration queries and blocked future F01',()=>{
+test('source packet includes 18 read-only 18-migration queries and blocked future F01',()=>{
   const source=fs.readFileSync(packet,'utf8');
   const sql=extractReviewQueries(source);
-  assert.equal(sql.size,18);
+  assert.equal(sql.size,19);
   for(const id of executable)assert(sql.has(id));
   assert.match(sql.get(futureOnly),/FROM public\.quotation_lines l/);
   assert.match(sql.get(futureOnly),/FROM public\.journal_lines l/);
@@ -143,7 +143,7 @@ test('EXPLAIN ANALYZE reviewer packet on fictional 18-migration CI database only
       if(id==='C02')assert.equal(rows.length,18);
       if(id==='C03')assert(rows.length>20);
       if(id==='C04')assert(rows.length>0);
-      if(['Q01','Q02','A01','A02','J01','J02','J03','S01','S02','S03','P01','M02'].includes(id)){
+      if(['Q01','Q02','A01','A02','J01','J02','J03','S01','S02','S03','S04','P01','M02'].includes(id)){
         assert.equal(rows.length,1,'Aggregate query shape changed: '+id);
       }
       observed.push({
@@ -162,7 +162,7 @@ test('EXPLAIN ANALYZE reviewer packet on fictional 18-migration CI database only
       console.log('CI_SYNTHETIC_PREFLIGHT_PLAN '+JSON.stringify(metric));
     }
     console.log('CI_SYNTHETIC_FUTURE_ONLY F01=SKIPPED_ABSENT_COLUMNS');
-    console.log('CI_SYNTHETIC_PREFLIGHT_SUMMARY 17 read-only SELECT plans + results PASS; no protected access; not production latency evidence.');
+    console.log('CI_SYNTHETIC_PREFLIGHT_SUMMARY 18 read-only SELECT plans + results PASS; no protected access; not production latency evidence.');
   },{timeout:90000,maxWait:5000});
 });
 
@@ -1060,4 +1060,128 @@ test('CI-only supplier settlement linkage and balance anomalies roll back',async
     'Rollback must restore exact settlement aggregate baseline');
   assert.equal(await prisma.company.count({where:{id:cid}}),0);
   console.log('CI_SYNTHETIC_SUPPLIER_SETTLEMENT valid=no_false_positives foreign=detected currency=detected oversettled=detected balances=detected rollback=restored');
+});
+
+
+test('CI-only split supplier payments and unsupported reversal markers remain visible',async()=>{
+  // A true reversal/refund workflow does NOT exist in the canonical
+  // SupplierPayment model; these are aggregate diagnostic signals only.
+  // All examples reside in one uncommitted synthetic transaction.
+  const {randomUUID}=require('node:crypto');
+  const sql=extractReviewQueries(fs.readFileSync(packet,'utf8'));
+  const baseline=(await prisma.$queryRawUnsafe(sql.get('S04')))[0];
+  const baselineS03=(await prisma.$queryRawUnsafe(sql.get('S03')))[0];
+  const tag=randomUUID().replaceAll('-','');
+  let companyId;
+  function delta(a,b,key,count){
+    assert.equal(Number(b[key]),Number(a[key])+count,'S04 '+key);
+  }
+  const abort='CI_SUPPLIER_REVERSAL_SIGNALS_ROLLBACK';
+  await assert.rejects(()=>prisma.$transaction(async tx=>{
+    await tx.$executeRawUnsafe("SET LOCAL lock_timeout = '500ms'");
+    await tx.$executeRawUnsafe("SET LOCAL statement_timeout = '4000ms'");
+    const applied=await tx.$queryRawUnsafe(
+      'SELECT count(*)::integer AS n FROM public."_prisma_migrations" '+
+      'WHERE "finished_at" IS NOT NULL AND "rolled_back_at" IS NULL');
+    assert.equal(applied[0].n,18);
+    const role=await tx.role.create({data:{
+      name:'CI_REVERSAL_'+tag,isSystem:false,
+    }});
+    const company=await tx.company.create({data:{
+      companyCode:'CI-REVERSAL-'+tag,name:'Fictional split supplier settlement',
+      country:'INDIA',currency:'INR',
+    }});
+    companyId=company.id;
+    const actor=await tx.user.create({data:{
+      companyId,roleId:role.id,
+      email:'ci-reversal-'+tag+'@ci.invalid',
+      fullName:'Fictional operator',passwordHash:'CI_NON_LOGIN_FIXTURE',
+    }});
+    const supplier=await tx.supplier.create({data:{
+      companyId,supplierCode:'RV-'+tag,name:'Fictional supplier',
+      country:'INDIA',currency:'INR',
+    }});
+    const invoice=await tx.supplierInvoice.create({data:{
+      companyId,supplierId:supplier.id,createdByUserId:actor.id,
+      supplierInvoiceNumber:'RV-BILL-'+tag,
+      supplierInvoiceReferenceNormalized:('RV-BILL-'+tag).toUpperCase(),
+      internalRefNumber:'RV-REF-'+tag,
+      invoiceDate:new Date('2026-10-20T00:00:00.000Z'),
+      dueDate:new Date('2026-10-30T00:00:00.000Z'),
+      currency:'INR',status:'PARTIALLY_PAID',
+      totalAmount:'20.00',paidAmount:'6.00',
+      balanceAmount:'14.00',totalTax:'0.00',
+    }});
+    async function payment(label,amount){
+      return tx.supplierPayment.create({data:{
+        companyId,supplierId:supplier.id,
+        supplierInvoiceId:invoice.id,createdByUserId:actor.id,
+        paymentNumber:'RV-PAY-'+label+'-'+tag,amount,currency:'INR',
+      }});
+    }
+    const a=await payment('A','4.00');
+    const b=await payment('B','2.00');
+    const valid=(await tx.$queryRawUnsafe(sql.get('S04')))[0];
+    const s03=(await tx.$queryRawUnsafe(sql.get('S03')))[0];
+    delta(baseline,valid,'split_allocation_invoices',1);
+    for(const key of ['negative_reversal_like_payments','zero_payment_records',
+      'payments_on_draft_or_cancelled','paid_status_amount_mismatch',
+      'partial_status_amount_mismatch'])delta(baseline,valid,key,0);
+    for(const key of ['oversettled_invoices','recorded_balance_mismatch',
+      'recorded_vs_payments_mismatch']){
+      assert.equal(Number(s03[key]),Number(baselineS03[key]),
+        'Valid split payment must not create S03 anomaly '+key);
+    }
+    // Fake signed reversal-like row: net 0 and original S03 arithmetic
+    // still consistent. S04 must prevent a false clean conclusion.
+    await tx.supplierPayment.update({where:{id:a.id},data:{amount:'-2.00'}});
+    await tx.supplierInvoice.update({where:{id:invoice.id},data:{
+      status:'FINALIZED',paidAmount:'0.00',balanceAmount:'20.00',
+    }});
+    const reversed=(await tx.$queryRawUnsafe(sql.get('S04')))[0];
+    const net=(await tx.$queryRawUnsafe(sql.get('S03')))[0];
+    delta(valid,reversed,'negative_reversal_like_payments',1);
+    for(const key of ['recorded_balance_mismatch','recorded_vs_payments_mismatch',
+      'oversettled_invoices'])assert.equal(Number(net[key]),Number(s03[key]),
+        'S03 totals can still balance while reversal-like rows exist');
+    await tx.supplierPayment.update({where:{id:a.id},data:{amount:'4.00'}});
+    await tx.supplierInvoice.update({where:{id:invoice.id},data:{
+      status:'PARTIALLY_PAID',paidAmount:'6.00',balanceAmount:'14.00',
+    }});
+    await tx.supplierPayment.update({where:{id:b.id},data:{amount:'0.00'}});
+    await tx.supplierInvoice.update({where:{id:invoice.id},data:{
+      paidAmount:'4.00',balanceAmount:'16.00',
+    }});
+    delta(valid,(await tx.$queryRawUnsafe(sql.get('S04')))[0],
+      'zero_payment_records',1);
+    await tx.supplierPayment.update({where:{id:b.id},data:{amount:'2.00'}});
+    await tx.supplierInvoice.update({where:{id:invoice.id},data:{
+      paidAmount:'6.00',balanceAmount:'14.00',
+    }});
+
+    for(const status of ['DRAFT','CANCELLED']){
+      await tx.supplierInvoice.update({where:{id:invoice.id},data:{status}});
+      delta(valid,(await tx.$queryRawUnsafe(sql.get('S04')))[0],
+        'payments_on_draft_or_cancelled',1);
+    }
+    await tx.supplierInvoice.update({where:{id:invoice.id},data:{
+      status:'PAID',
+    }});
+    delta(valid,(await tx.$queryRawUnsafe(sql.get('S04')))[0],
+      'paid_status_amount_mismatch',1);
+    await tx.supplierInvoice.update({where:{id:invoice.id},data:{
+      status:'PARTIALLY_PAID',paidAmount:'0.00',balanceAmount:'20.00',
+    }});
+    delta(valid,(await tx.$queryRawUnsafe(sql.get('S04')))[0],
+      'partial_status_amount_mismatch',1);
+    await tx.supplierInvoice.update({where:{id:invoice.id},data:{
+      status:'PARTIALLY_PAID',paidAmount:'6.00',balanceAmount:'14.00',
+    }});
+    assert.deepEqual((await tx.$queryRawUnsafe(sql.get('S04')))[0],valid);
+    throw new Error(abort);
+  },{timeout:40000,maxWait:5000}),new RegExp(abort));
+  assert.deepEqual((await prisma.$queryRawUnsafe(sql.get('S04')))[0],baseline,
+    'All reversal-signalling synthetic records rolled back');
+  assert.equal(await prisma.company.count({where:{id:companyId}}),0);
+  console.log('CI_SYNTHETIC_ALLOCATION_REVERSAL split=valid negative=flagged zero=flagged draft=flagged paid=flagged rollback=restored');
 });

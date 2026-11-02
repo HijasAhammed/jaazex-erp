@@ -82,6 +82,22 @@ A structural PASS therefore never verifies a backup, an isolated
 restore, key custody, real ledger consistency, RTO/RPO or owner
 approval. The separate signed evidence and environment verification
 gates above remain NO-GO.
+## Cross-linked recovery evidence consistency (still NOT verified)
+
+An expanded offline structural validator checks that the claimed restore
+uses the **same backup ID** and **same immutable migration manifest**
+recorded for the source, with a *different* restore artifact ID and
+destination alias. Alias and reviewer comparisons are case-insensitive.
+It rejects impossible UTC dates, backup retention that expires before
+restore/review, review claimed before restore completion, a declared
+restore duration inconsistent with timestamps, and declared RTO/RPO
+values exceeded by the packet's own numeric measurements.
+
+**These comparisons do not verify the truth of any field or authorize**
+a protected read, backup, restore, deployment or migration. The
+numerical checks compare only self-reported metadata; real RTO/RPO
+measurement, PITR integrity, cryptographic evidence and approvals
+still require independently controlled recovery infrastructure.
 ## Recovery decision matrix (review, not commands)
 
 | Failure point | Evidence to preserve | Default response | Never assume |
