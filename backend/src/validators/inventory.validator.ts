@@ -68,7 +68,7 @@ export const stockAdjustmentSchema = z.object({
   warehouseId: z.string().uuid('Invalid warehouse ID'),
   locationId: z.string().uuid('Invalid location ID').optional().nullable(),
   adjustmentType: z.enum(['ADJUSTMENT_IN', 'ADJUSTMENT_OUT'], {
-    errorMap: () => ({ message: 'Adjustment type must be ADJUSTMENT_IN or ADJUSTMENT_OUT' }),
+    error: 'Adjustment type must be ADJUSTMENT_IN or ADJUSTMENT_OUT',
   }),
   quantity: z.number().gt(0, 'Quantity must be greater than zero'),
   unitCost: z.number().gte(0, 'Unit cost cannot be negative').optional(),

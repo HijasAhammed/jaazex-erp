@@ -16,7 +16,7 @@ export const createPurchaseOrder = async (req: Request, res: Response, next: Nex
     if (!parsed.success) {
       res.status(400).json({
         success: false,
-        error: { code: 'VALIDATION_ERROR', message: 'Validation failed', details: parsed.error.errors },
+        error: { code: 'VALIDATION_ERROR', message: 'Validation failed', details: parsed.error.issues },
       });
       return;
     }
@@ -58,7 +58,7 @@ export const updatePurchaseOrder = async (req: Request, res: Response, next: Nex
     if (!parsed.success) {
       res.status(400).json({
         success: false,
-        error: { code: 'VALIDATION_ERROR', message: 'Validation failed', details: parsed.error.errors },
+        error: { code: 'VALIDATION_ERROR', message: 'Validation failed', details: parsed.error.issues },
       });
       return;
     }

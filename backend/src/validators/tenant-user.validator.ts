@@ -1,8 +1,8 @@
 import { z } from 'zod';
-import { registerSchema } from './auth.validator';
+import { registrationFields } from './auth.validator';
 
 // The company registration schema adds cross-field GST checks; user creation reuses its base fields.
-const registrationFields = registerSchema.innerType().shape;
+// Use base registration fields; GST-specific onboarding rules are intentionally excluded.
 
 export const tenantUserId = z.string().uuid();
 export const listTenantUsersSchema = z.object({

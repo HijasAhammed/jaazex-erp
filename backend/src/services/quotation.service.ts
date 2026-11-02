@@ -117,7 +117,7 @@ export class QuotationService {
         userId,
         event: AuditEvents.QUOTATION_CREATED,
         details: { quotationId: quotation.id, quotationNumber: quotation.quotationNumber },
-      });
+      }, tx);
 
       return quotation;
     });
@@ -271,7 +271,7 @@ export class QuotationService {
         userId,
         event: AuditEvents.QUOTATION_UPDATED,
         details: { quotationId: id, status: updated.status },
-      });
+      }, tx);
 
       return updated;
     });
@@ -400,7 +400,7 @@ export class QuotationService {
         userId,
         event: AuditEvents.QUOTATION_CONVERTED_TO_ORDER,
         details: { quotationId: id, salesOrderId: salesOrder.id, orderNumber: salesOrder.orderNumber },
-      });
+      }, tx);
 
       return { salesOrder, replayed: false };
     });

@@ -8,11 +8,11 @@ export const createSalesOrderLineSchema = z.object({
   productId: z.string().uuid('Invalid product ID'),
   description: z.string().max(500).optional().nullable(),
   quantity: z
-    .number({ required_error: 'Quantity is required' })
+    .number({ error: 'Quantity is required' })
     .positive('Quantity must be positive')
     .max(999999, 'Quantity too large'),
   unitPrice: z
-    .number({ required_error: 'Unit price is required' })
+    .number({ error: 'Unit price is required' })
     .min(0, 'Unit price cannot be negative')
     .max(99999999, 'Unit price too large'),
   discountAmount: z.number().min(0, 'Discount cannot be negative').max(99999999).optional().default(0),
@@ -49,11 +49,11 @@ export const createQuotationLineSchema = z.object({
   productId: z.string().uuid('Invalid product ID'),
   description: z.string().max(500).optional().nullable(),
   quantity: z
-    .number({ required_error: 'Quantity is required' })
+    .number({ error: 'Quantity is required' })
     .positive('Quantity must be positive')
     .max(999999, 'Quantity too large'),
   unitPrice: z
-    .number({ required_error: 'Unit price is required' })
+    .number({ error: 'Unit price is required' })
     .min(0, 'Unit price cannot be negative')
     .max(99999999, 'Unit price too large'),
   discountAmount: z.number().min(0, 'Discount cannot be negative').max(99999999).optional().default(0),
@@ -98,11 +98,11 @@ export const createSalesInvoiceLineSchema = z.object({
   productId: z.string().uuid('Invalid product ID'),
   description: z.string().max(500).optional().nullable(),
   quantity: z
-    .number({ required_error: 'Quantity is required' })
+    .number({ error: 'Quantity is required' })
     .positive('Quantity must be positive')
     .max(999999),
   unitPrice: z
-    .number({ required_error: 'Unit price is required' })
+    .number({ error: 'Unit price is required' })
     .min(0)
     .max(99999999),
   discountAmount: z.number().min(0).max(99999999).optional().default(0),
@@ -112,7 +112,11 @@ export const createSalesInvoiceSchema = z.object({
   customerId: z.string().uuid('Invalid customer ID'),
   salesOrderId: z.string().uuid().optional().nullable(),
   invoiceDate: z.coerce.date().optional(),
-  dueDate: z.coerce.date({ required_error: 'Due date is required' }),
+  // Avoid coercing null / empty input into 1970-01-01; this is a required date.
+  dueDate: z.preprocess(
+    value => value === null || value === '' ? undefined : value,
+    z.coerce.date({ error: 'Due date is required' })
+  ),
   warehouseId: z.string().uuid('Invalid warehouse ID').optional().nullable(),
   currency: z.enum(['INR', 'AED']).optional(),
   notes: z.string().max(1000).optional().nullable(),
@@ -142,7 +146,7 @@ export const createCustomerPaymentSchema = z.object({
   salesInvoiceId: z.string().uuid('Invalid invoice ID'),
   paymentDate: z.coerce.date().optional(),
   amount: z
-    .number({ required_error: 'Payment amount is required' })
+    .number({ error: 'Payment amount is required' })
     .positive('Payment amount must be positive')
     .max(99999999, 'Payment amount too large'),
   paymentMethod: z

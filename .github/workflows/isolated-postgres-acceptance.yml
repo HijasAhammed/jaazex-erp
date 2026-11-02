@@ -1,0 +1,168 @@
+name: Isolated PostgreSQL tenant and rollback acceptance
+
+on:
+  push:
+    branches:
+      - security/dependency-remediation-20261028
+  workflow_dispatch:
+
+# No Render API keys or cloud credentials. Only a localhost GitHub Actions
+# PostgreSQL container with a disposable CI-only database is used.
+permissions:
+  contents: read
+
+jobs:
+  postgres-tenant-rollback:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: jaazex_test
+          POSTGRES_PASSWORD: ci_ephemeral_pg_20261028_only
+          POSTGRES_DB: jaazex_erp_test_ci_acceptance
+        ports:
+          - 127.0.0.1:55432:5432
+        options: >-
+          --health-cmd "pg_isready -U jaazex_test -d jaazex_erp_test_ci_acceptance"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 15
+    env:
+      NODE_ENV: test
+      JAAZEX_CI_PG_ACCEPTANCE: 'true'
+      DATABASE_URL: postgresql://jaazex_test:ci_ephemeral_pg_20261028_only@127.0.0.1:55432/jaazex_erp_test_ci_acceptance?schema=public
+      TEST_DATABASE_URL: postgresql://jaazex_test:ci_ephemeral_pg_20261028_only@127.0.0.1:55432/jaazex_erp_test_ci_acceptance?schema=public
+
+    steps:
+      - name: Checkout isolated security candidate
+        uses: actions/checkout@v4
+      - name: Set up pinned Node and npm
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22.23.4
+          cache: npm
+      - name: Configure disposable random test-only secrets
+        shell: bash
+        run: |
+          echo "JWT_ACCESS_SECRET=$(openssl rand -hex 48)" >> "$GITHUB_ENV"
+          echo "JWT_REFRESH_SECRET=$(openssl rand -hex 48)" >> "$GITHUB_ENV"
+          echo "ACTIVATION_CODE_SALT=$(openssl rand -hex 48)" >> "$GITHUB_ENV"
+      - name: Install and build backend from lockfile
+        run: |
+          npm ci --include=dev --no-fund
+          npm run prisma:generate -w backend
+          npm run build -w backend
+      - name: Verify guarded browser launcher refusal without a database
+        # Pure refusal/contract tests only: no Stage 2 approval, credentials,
+        # browser sessions, service start, or browser fixture initialization.
+        run: node --test --test-concurrency=1 backend/tests/browser-acceptance-launcher.test.cjs
+      - name: Verify offline source-document reconciliation contract
+        run: node --test backend/tests/browser-ledger-sources.test.cjs
+      - name: Verify offline 18-migration ledger reconciliation contract
+        # Pure in-memory scenarios. No credentials, browser launch or DB writes.
+        run: node --test backend/tests/browser-ledger-contract.test.cjs
+      - name: Assert exact disposable database destination before migrations
+        shell: bash
+        run: |
+          node - <<'NODE'
+          const assert = require('node:assert/strict');
+          const { assertIsolatedTestDatabase } = require('./backend/dist/config/test-database');
+          const url = new URL(process.env.DATABASE_URL);
+          assert.equal(process.env.TEST_DATABASE_URL, process.env.DATABASE_URL);
+          assert.equal(url.hostname, '127.0.0.1');
+          assert.equal(url.port, '55432');
+          assert.equal(url.pathname, '/jaazex_erp_test_ci_acceptance');
+          assert.equal(url.username, 'jaazex_test');
+          assert.equal(url.searchParams.get('schema'), 'public');
+          assertIsolatedTestDatabase(process.env.TEST_DATABASE_URL);
+          NODE
+      - name: Validate temporary Prisma composite-relationship shadow (no migrations)
+        # Full-project schema copy in OS temp; no Prisma generate, db push, or DDL.
+        # Enumerates the two quote and six journal nested line writers.
+        run: node --test --test-name-pattern="canonical Prisma|temporary full-project" backend/tests/ci-prisma-tenant-compatibility.test.cjs
+      - name: Generate isolated shadow Prisma Client and type-check eight nested writers
+        # Generates ONLY to disposable backend/.ci-shadow-prisma-types-*;
+        # no normal Client overwrite, Prisma migration, DB push or hosted writes.
+        run: node --test --test-name-pattern="generated shadow Client" backend/tests/ci-prisma-tenant-compatibility.test.cjs
+      - name: Apply checked-in migrations ONLY to ephemeral local container
+        run: ./node_modules/.bin/prisma migrate deploy --schema=backend/prisma/schema.prisma
+      - name: Verify tenant isolation and rollback on a fresh database
+        run: node --test --test-concurrency=1 backend/tests/postgres-tenant-rollback.test.cjs
+      - name: Verify authenticated API boundaries on the same disposable database
+        run: node --test --test-concurrency=1 backend/tests/http-auth-tenant.test.cjs
+
+      - name: Validate fictional recovery evidence packets without any DB access
+        # Pure in-memory metadata validation, no restore, no target credential.
+        run: node --test backend/tests/stage2-recovery-evidence-review.test.cjs
+      - name: Verify four-company accounting fixture rehearsal
+        # New fictional companies only in the disposable GitHub Actions PostgreSQL.
+        # Does not touch the guarded local browser launcher or its fixture initializer.
+        run: node --test --test-concurrency=1 backend/tests/postgres-accounting-fixtures.test.cjs
+
+      - name: Verify synthetic finance source posting policies
+        # Service-level sources; only GitHub-hosted disposable PostgreSQL.
+        # No real billing session, protected browser, or hosted database writes.
+        run: node --test --test-concurrency=1 backend/tests/postgres-ledger-source-posting.test.cjs
+
+      - name: Verify preflight tenant source cycle and converted-order negatives in disposable CI
+        # Only after the initial 18 migrations and fictional fixtures, BEFORE
+        # any CI-only additional tenant columns/FKs exist. Extracts SQL from
+        # review packet; runs SELECT-only EXPLAIN ANALYZE in READ ONLY transaction.
+        # Then injects cross-tenant/orphan faults only in a rolled-back
+        # synthetic transaction, restores all original FKs and detects no
+        # false positives; also catches converted-order, hierarchy-cycle
+        # and source-ledger mismatches in rolled-back fictional records.
+        # F01 future columns are never executed.
+        run: node --test --test-concurrency=1 backend/tests/ci-stage2-history-preflight-review.test.cjs
+      - name: Rehearse quotation parent and nullable conversion FKs on disposable PostgreSQL
+        # Adds test-only constraints after other suites; not a checked-in migration.
+        # Host/database/username/CI env guards are asserted before any DDL.
+        run: node --test --test-concurrency=1 backend/tests/ci-quotation-parent-tenant.test.cjs
+      - name: Rehearse quotation-line tenant ownership and backfill in disposable PostgreSQL
+        # Test-only DDL after normal acceptance and quotation-header checks.
+        # Fails closed unless exact GitHub CI localhost database guards match.
+        run: node --test --test-concurrency=1 backend/tests/ci-quotation-line-tenant.test.cjs
+      - name: Rehearse journal actor, account parent and period closer composite FKs
+        # Adds CI-only FKs on a disposable localhost PostgreSQL database.
+        # Existing journal line/mapping schema and protected Stage 2 remain unchanged.
+        run: node --test --test-concurrency=1 backend/tests/ci-accounting-parent-tenant.test.cjs
+      - name: Rehearse journal line backfill and seven mapping tenant composite FKs
+        # Only temporary DDL in the guarded disposable GitHub PostgreSQL.
+        # No Prisma model, protected database, finance policy or migration changes.
+        run: node --test --test-concurrency=1 backend/tests/ci-journal-lines-and-mappings-tenant.test.cjs
+      - name: Rehearse expense category and expense-account tenant composite FKs
+        # Only synthetic records and temporary DDL on exact CI localhost Postgres.
+        # No finance posting approval, Prisma migration or protected Stage 2.
+        run: node --test --test-concurrency=1 backend/tests/ci-expense-category-mapping-tenant.test.cjs
+      - name: Verify runtime shadow Prisma nested tenant propagation on disposable PostgreSQL
+        # After all CI-only composite FKs, generate alternate Client only in temp.
+        # Synthetic two-tenant writes, no protected database or canonical migration.
+        run: node --test --test-name-pattern="runtime shadow Prisma Client" backend/tests/ci-prisma-tenant-compatibility.test.cjs
+      - name: Exercise real quotation and GL service methods on candidate CI-only schema
+        # Isolated Node process injects disposable generated Client into compiled services.
+        # Checks nested company IDs, rollback and request replay; no production changes.
+        run: node --test --test-name-pattern="real quotation and accounting services" backend/tests/ci-prisma-tenant-compatibility.test.cjs
+      - name: Verify four actual GL source posting methods against candidate Prisma Client
+        # Reuses the guarded synthetic source-posting regression in a disposable
+        # subprocess with alternate generated Client. No finance gate overrides.
+        run: node --test --test-name-pattern="actual source-to-ledger methods" backend/tests/ci-prisma-tenant-compatibility.test.cjs
+      - name: Assert old Prisma nested writes fail after hypothetical hard cutover
+        # Negative mixed-version gate: ephemeral CI only, no live schema change.
+        run: node --test --test-name-pattern="legacy Prisma Client nested writes fail" backend/tests/ci-prisma-tenant-compatibility.test.cjs
+      - name: Probe nullable composite converted-order FK through Prisma db pull without schema changes
+        # Read-only introspection into disposable temp schema after CI-only constraints.
+        # Output is not used to migrate, push or overwrite canonical Prisma files.
+        run: node --test --test-name-pattern="introspect PostgreSQL column-specific" backend/tests/ci-prisma-tenant-compatibility.test.cjs
+      - name: Rehearse nullable mixed-version client writes and parent backfill on disposable PostgreSQL
+        # End-of-job ephemeral-only DDL: DROP and restore child NOT NULL.
+        # Verifies legacy null writes, candidate ownership, hostile old write
+        # and backfill constraints. No protected data or hosted migrations.
+        run: node --test --test-name-pattern="nullable mixed-version phase" backend/tests/ci-prisma-tenant-compatibility.test.cjs
+      - name: Rehearse guarded trigger DDL install rollback lock failures and cutover
+        # Last disposable-only trial: old/new writers, trigger CREATE/DROP
+        # under simultaneous DML, bounded 55P03 lock timeouts, DDL rollback,
+        # retry and verified guard removal after NOT NULL cutover.
+        # Uses fictional records + temporary triggers; no protected DB/migration.
+        run: node --test --test-name-pattern="CI trigger guard fills legacy child ownership" backend/tests/ci-prisma-tenant-compatibility.test.cjs

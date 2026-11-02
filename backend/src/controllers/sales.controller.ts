@@ -22,7 +22,7 @@ export const createSalesOrder = async (req: Request, res: Response, next: NextFu
     if (!parsed.success) {
       res.status(400).json({
         success: false,
-        error: { code: 'VALIDATION_ERROR', message: 'Validation failed', details: parsed.error.errors },
+        error: { code: 'VALIDATION_ERROR', message: 'Validation failed', details: parsed.error.issues },
       });
       return;
     }
@@ -64,7 +64,7 @@ export const updateSalesOrder = async (req: Request, res: Response, next: NextFu
     if (!parsed.success) {
       res.status(400).json({
         success: false,
-        error: { code: 'VALIDATION_ERROR', message: 'Validation failed', details: parsed.error.errors },
+        error: { code: 'VALIDATION_ERROR', message: 'Validation failed', details: parsed.error.issues },
       });
       return;
     }
@@ -103,7 +103,7 @@ export const createSalesInvoice = async (req: Request, res: Response, next: Next
     if (!parsed.success) {
       res.status(400).json({
         success: false,
-        error: { code: 'VALIDATION_ERROR', message: 'Validation failed', details: parsed.error.errors },
+        error: { code: 'VALIDATION_ERROR', message: 'Validation failed', details: parsed.error.issues },
       });
       return;
     }
@@ -146,7 +146,7 @@ export const updateSalesInvoice = async (req: Request, res: Response, next: Next
     if (!parsed.success) {
       res.status(400).json({
         success: false,
-        error: { code: 'VALIDATION_ERROR', message: 'Validation failed', details: parsed.error.errors },
+        error: { code: 'VALIDATION_ERROR', message: 'Validation failed', details: parsed.error.issues },
       });
       return;
     }
@@ -204,7 +204,7 @@ export const recordPayment = async (req: Request, res: Response, next: NextFunct
     if (!parsed.success) {
       res.status(400).json({
         success: false,
-        error: { code: 'VALIDATION_ERROR', message: 'Validation failed', details: parsed.error.errors },
+        error: { code: 'VALIDATION_ERROR', message: 'Validation failed', details: parsed.error.issues },
       });
       return;
     }

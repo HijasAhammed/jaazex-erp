@@ -31,7 +31,7 @@ export const updateTaxConfig = async (req: Request, res: Response, next: NextFun
     if (!parsed.success) {
       res.status(400).json({
         success: false,
-        error: { code: 'VALIDATION_ERROR', message: 'Validation failed', details: parsed.error.errors },
+        error: { code: 'VALIDATION_ERROR', message: 'Validation failed', details: parsed.error.issues },
       });
       return;
     }
@@ -57,7 +57,7 @@ export const createTaxCategory = async (req: Request, res: Response, next: NextF
     if (!parsed.success) {
       res.status(400).json({
         success: false,
-        error: { code: 'VALIDATION_ERROR', message: 'Validation failed', details: parsed.error.errors },
+        error: { code: 'VALIDATION_ERROR', message: 'Validation failed', details: parsed.error.issues },
       });
       return;
     }
@@ -74,7 +74,7 @@ export const calculateTax = async (req: Request, res: Response, next: NextFuncti
     if (!parsed.success) {
       res.status(400).json({
         success: false,
-        error: { code: 'VALIDATION_ERROR', message: 'Validation failed', details: parsed.error.errors },
+        error: { code: 'VALIDATION_ERROR', message: 'Validation failed', details: parsed.error.issues },
       });
       return;
     }

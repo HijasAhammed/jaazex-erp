@@ -4,39 +4,41 @@ import { indianGstStateCode } from '../utils/indian-gst-state';
 const passwordRegex = /^(?=.*[a-z])(?=.*[A-Z])(?=.*\d)(?=.*[^A-Za-z0-9]).{8,}$/;
 const activationCodeRegex = /^JZX-ERP-(?:[A-Z0-9]{4,5}-[A-Z0-9]{4}|(?:[0-9A-F]{8}-){3}[0-9A-F]{8})$/i;
 
-export const registerSchema = z.object({
+export const registrationFields = {
   companyName: z
-    .string({ required_error: 'Company name is required' })
+    .string({ error: 'Company name is required' })
     .trim()
     .min(2, 'Company name must be at least 2 characters')
     .max(100, 'Company name must not exceed 100 characters'),
   country: z
-    .string({ required_error: 'Country is required' })
+    .string({ error: 'Country is required' })
     .trim()
     .transform((val) => val.toUpperCase())
-    .pipe(z.enum(['INDIA', 'UAE'], { errorMap: () => ({ message: 'Country must be INDIA or UAE' }) })),
+    .pipe(z.enum(['INDIA', 'UAE'], { error: 'Country must be INDIA or UAE' })),
   state: z.string().trim().max(100).optional(),
   gstRegistered: z.boolean().optional().default(false),
   gstin: z.string().trim().max(15).optional(),
   fullName: z
-    .string({ required_error: 'Full name is required' })
+    .string({ error: 'Full name is required' })
     .trim()
     .min(2, 'Full name must be at least 2 characters')
     .max(100, 'Full name must not exceed 100 characters'),
   email: z
-    .string({ required_error: 'Email is required' })
+    .string({ error: 'Email is required' })
     .trim()
     .toLowerCase()
     .email('Invalid email address format'),
   password: z
-    .string({ required_error: 'Password is required' })
+    .string({ error: 'Password is required' })
     .min(8, 'Password must be at least 8 characters long')
     .regex(
       passwordRegex,
       'Password must contain at least one uppercase letter, one lowercase letter, one number, and one special character'
     ),
-  activationCode: z.string({ required_error: 'Activation code is required' }).trim().regex(activationCodeRegex, 'Activation code is unavailable.'),
-}).superRefine((input, ctx) => {
+  activationCode: z.string({ error: 'Activation code is required' }).trim().regex(activationCodeRegex, 'Activation code is unavailable.'),
+};
+
+export const registerSchema = z.object(registrationFields).superRefine((input, ctx) => {
   if (input.country !== 'INDIA') {
     if (input.gstRegistered || input.gstin) {
       ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['gstin'], message: 'GSTIN is only for Indian companies.' });
@@ -63,24 +65,24 @@ export const registerSchema = z.object({
 
 export const loginSchema = z.object({
   email: z
-    .string({ required_error: 'Email is required' })
+    .string({ error: 'Email is required' })
     .trim()
     .toLowerCase()
     .email('Invalid email address format'),
   password: z
-    .string({ required_error: 'Password is required' })
+    .string({ error: 'Password is required' })
     .min(1, 'Password is required'),
 });
 
 export const refreshTokenSchema = z.object({
   refreshToken: z
-    .string({ required_error: 'Refresh token is required' })
+    .string({ error: 'Refresh token is required' })
     .min(1, 'Refresh token cannot be empty'),
 });
 
 export const verifyActivationCodeSchema = z.object({
   code: z
-    .string({ required_error: 'Activation code is required' })
+    .string({ error: 'Activation code is required' })
     .trim()
     .regex(activationCodeRegex, 'Activation code is unavailable.'),
 });

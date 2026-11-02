@@ -5,7 +5,7 @@
   "type": "module",
   "scripts": {
     "dev": "vite --port 3000",
-    "build": "tsc && vitest run tests/beta-ui-safety.test.ts tests/reports-render.test.tsx && vite build",
+    "build": "tsc && vitest run tests/beta-ui-safety.test.ts tests/reports-render.test.tsx tests/route-guards.test.tsx && vite build",
     "preview": "vite preview --port 3000",
     "type-check": "tsc --noEmit",
     "lint": "tsc --noEmit",
@@ -18,7 +18,7 @@
     "lucide-react": "^0.475.0",
     "react": "^18.3.1",
     "react-dom": "^18.3.1",
-    "react-router-dom": "^6.28.2",
+    "react-router-dom": "^7.18.5",
     "tailwind-merge": "^3.0.1"
   },
   "devDependencies": {
@@ -31,6 +31,6 @@
     "react-test-renderer": "18.3.1",
     "tailwindcss": "^3.4.17",
     "typescript": "^5.7.3",
-    "vite": "^6.1.1"
+    "vite": "^6.4.5"
   }
 }

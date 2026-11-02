@@ -18,7 +18,7 @@ export function errorHandler(
 
   // 2. Zod Validation Errors
   if (err instanceof ZodError) {
-    const formattedDetails = err.errors.map((e) => ({
+    const formattedDetails = err.issues.map((e) => ({
       path: e.path.join('.'),
       message: e.message,
     }));

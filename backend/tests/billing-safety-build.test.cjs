@@ -13,6 +13,27 @@ const { requiresInvoiceTaxRecalculation } = require('../dist/utils/draft-invoice
 
 const { debitUnallocatedStock } = require('../dist/utils/invoice-stock-policy');
 
+test('Zod 4 preserves onboarding state matching and tenant user validation', () => {
+  const { registerSchema } = require('../dist/validators/auth.validator');
+  const { createTenantUserSchema } = require('../dist/validators/tenant-user.validator');
+  const base = { companyName:'Demo Shop',country:'INDIA',state:'Kerala',
+    gstRegistered:false,fullName:'Test Person',email:'test@example.invalid',
+    password:'StrongPass1!',activationCode:'JZX-ERP-AAAA-BBBB' };
+  const unregistered = registerSchema.safeParse(base);
+  assert.equal(unregistered.success, true);
+  const mismatch = registerSchema.safeParse({...base,gstRegistered:true,gstin:'29ABCDE1234F1Z5'});
+  assert.equal(mismatch.success, false);
+  assert.ok(mismatch.error.issues.some(issue => issue.path.includes('gstin')));
+  const missingPassword = registerSchema.safeParse({...base,password:undefined});
+  assert.equal(missingPassword.success, false);
+  assert.ok(missingPassword.error.issues.some(issue => issue.path.includes('password')));
+  const tenantUser = createTenantUserSchema.safeParse({
+    fullName:'Test Person',email:'test@example.invalid',
+    password:'StrongPass1!',roleId:'12345678-1234-4234-8234-123456789abc'
+  });
+  assert.equal(tenantUser.success, true);
+});
+
 test('financial audit logging is transaction-bound and fails closed', () => {
   const audit = fs.readFileSync(path.resolve(__dirname, '../src/services/audit.service.ts'), 'utf8');
   const invoices = fs.readFileSync(path.resolve(__dirname, '../src/services/sales-invoice.service.ts'), 'utf8');
