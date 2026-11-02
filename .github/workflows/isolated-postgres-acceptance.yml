@@ -103,11 +103,13 @@ jobs:
         # No real billing session, protected browser, or hosted database writes.
         run: node --test --test-concurrency=1 backend/tests/postgres-ledger-source-posting.test.cjs
 
-      - name: Explain source preflight query packet on read-only disposable schema
+      - name: Verify read-only preflight and transactional anomaly detection on disposable schema
         # Only after the initial 18 migrations and fictional fixtures, BEFORE
         # any CI-only additional tenant columns/FKs exist. Extracts SQL from
         # review packet; runs SELECT-only EXPLAIN ANALYZE in READ ONLY transaction.
-        # F01's proposed future tenant columns are explicitly NOT executed.
+        # Then injects cross-tenant/orphan faults only in a rolled-back
+        # synthetic transaction, restores all original FKs and detects no
+        # false positives; F01 future columns are never executed.
         run: node --test --test-concurrency=1 backend/tests/ci-stage2-history-preflight-review.test.cjs
       - name: Rehearse quotation parent and nullable conversion FKs on disposable PostgreSQL
         # Adds test-only constraints after other suites; not a checked-in migration.

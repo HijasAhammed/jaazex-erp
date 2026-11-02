@@ -445,6 +445,30 @@ Even if this CI check passes, the earlier statement that protected
 historical-data checks remain **UNRUN** is unchanged. A future
 target-specific DBA plan/permissions review is still mandatory.
 
+## Transactional synthetic anomaly detection (CI only)
+
+A second test in `backend/tests/ci-stage2-history-preflight-review.test.cjs`
+creates fictional company A/B records **inside one disposable
+PostgreSQL transaction**. It runs the exact review-packet SELECTs on
+valid same-tenant/optional-NULL records and requires no false-positive
+diagnostic counters. It then injects cross-company customer, product,
+account, journal actor, period closer and mapping references, asserting
+the expected counters increase by exactly one, not just nonzero.
+
+To test **missing/orphan** cases the historical single-column FKs
+normally prevent, the test temporarily drops eleven *exact canonical*
+FKs within that same uncommitted disposable transaction, injects
+broken references, and verifies orphan counters. It deliberately
+aborts the entire transaction, compares all resulting preflight
+aggregates to the original baseline and confirms every FK was
+restored. No such FK disabling, orphan injection or transaction
+occurs on any protected/hosted database.
+
+Limitations: isolated tiny synthetic records do not establish full
+historical coverage, field completeness, query performance at scale,
+concurrency, production permissions or safe use against the protected
+13-migration stage. Both the protected historical scans and F01
+remain unrun and NO-GO.
 ## 4. Redacted result and independent sign-off template
 
 Capture one record per query ID (**C01-C04, Q01-Q02, A01,

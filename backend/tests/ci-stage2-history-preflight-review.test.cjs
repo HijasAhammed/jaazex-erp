@@ -156,3 +156,280 @@ test('EXPLAIN ANALYZE reviewer packet on fictional 18-migration CI database only
     console.log('CI_SYNTHETIC_PREFLIGHT_SUMMARY 13 read-only SELECT plans + results PASS; no protected access; not production latency evidence.');
   },{timeout:90000,maxWait:5000});
 });
+
+test('CI-only seeded cross-tenant and orphan anomalies trigger preflight counters then roll back',async()=>{
+  // Deliberate corruptions are confined to ONE Prisma transaction in the
+  // exact disposable Actions database, before any temporary composite FKs.
+  // This is a fault-injection test, NOT a protected-data preflight.
+  const {randomUUID}=require('node:crypto');
+  const sql=extractReviewQueries(fs.readFileSync(packet,'utf8'));
+  const ids=['Q01','Q02','A01','J01','J02','J03','P01','M01','M02'];
+  const fields={
+    Q01:['missing_customer','foreign_customer','missing_creator',
+      'foreign_creator','missing_converted_order','foreign_converted_order'],
+    Q02:['orphan_quotation','orphan_product','cross_company_product'],
+    A01:['missing_parent','foreign_parent','self_parent'],
+    J01:['missing_creator','foreign_creator','missing_poster','foreign_poster'],
+    J02:['orphan_journal','orphan_account','cross_company_account'],
+    J03:['bad_header_balance','missing_lines','header_vs_lines_mismatch'],
+    P01:['missing_closer','foreign_closer'],
+    M02:['missing_category','foreign_category','missing_account','foreign_account'],
+  };
+  const mappingFields=[
+    'accountsReceivableId','salesRevenueId','outputTaxLiabilityId',
+    'defaultBankAccountId','accountsPayableId','inputTaxCreditId',
+    'inventoryClearingAccountId',
+  ];
+  async function snapshot(tx){
+    const records={};
+    for(const id of ids){
+      records[id]=await tx.$queryRawUnsafe(sql.get(id));
+    }
+    return records;
+  }
+  function read(s,id,column,field){
+    const row=field
+      ?s[id].find(x=>x.field_name===field)
+      :s[id][0];
+    return Number(row?.[column]||0);
+  }
+  function checkUnchanged(before,after,label){
+    for(const [id,cols] of Object.entries(fields)){
+      for(const col of cols){
+        assert.equal(read(after,id,col),read(before,id,col),
+          label+' must not create a false alarm '+id+'.'+col);
+      }
+    }
+    for(const field of mappingFields){
+      for(const col of ['missing_account','foreign_account']){
+        assert.equal(read(after,'M01',col,field),read(before,'M01',col,field),
+          label+' must not create a mapping false alarm '+field+'.'+col);
+      }
+    }
+  }
+  function expectDelta(before,after,id,column,delta=1,field){
+    assert.equal(read(after,id,column,field),read(before,id,column,field)+delta,
+      'Diagnostic counter must exactly reflect synthetic anomaly '+id+'.'+column+
+      (field?' ['+field+']':''));
+  }
+
+  const baseline=await snapshot(prisma);
+  const unique=randomUUID().replaceAll('-','').slice(0,20);
+  let fixtureCompanyId;
+  const rollbackMarker='CI_STAGE2_FAULT_INJECTION_ROLLBACK';
+  await assert.rejects(()=>prisma.$transaction(async tx=>{
+    await tx.$executeRawUnsafe("SET LOCAL lock_timeout = '500ms'");
+    await tx.$executeRawUnsafe("SET LOCAL statement_timeout = '4000ms'");
+    const applied=await tx.$queryRawUnsafe(
+      'SELECT count(*)::integer AS n FROM public."_prisma_migrations" '+
+      'WHERE "finished_at" IS NOT NULL AND "rolled_back_at" IS NULL');
+    assert.equal(applied[0].n,18,'Only the checked-in 18-migration source state is supported');
+    const future=await tx.$queryRawUnsafe(
+      "SELECT count(*)::integer AS n FROM information_schema.columns "+
+      "WHERE table_schema='public' AND table_name IN "+
+      "('quotation_lines','journal_lines') AND column_name='companyId'");
+    assert.equal(future[0].n,0,'Future child company fields must not exist');
+    const role=await tx.role.create({data:{
+      name:'CI_PREFLIGHT_FAULT_'+unique,isSystem:false,
+    }});
+    async function tenant(label){
+      const company=await tx.company.create({data:{
+        companyCode:'CI-PREF-'+label+'-'+unique,name:'Fictional preflight '+label,
+        country:'INDIA',currency:'INR',status:'ACTIVE',
+      }});
+      const user=await tx.user.create({data:{
+        companyId:company.id,roleId:role.id,
+        email:'ci-preflight-'+label+'-'+unique+'@ci.invalid',
+        fullName:'Fictional preflight operator',passwordHash:'CI_NON_LOGIN_FIXTURE',
+      }});
+      const customer=await tx.customer.create({data:{
+        companyId:company.id,customerCode:'PF-'+label+'-'+unique,
+        name:'Fictional preflight customer',
+      }});
+      const category=await tx.productCategory.create({data:{
+        companyId:company.id,code:'PF'+label,name:'Fictional category',
+      }});
+      const unit=await tx.unitOfMeasure.create({data:{
+        companyId:company.id,code:'P'+label,name:'Fictional pieces',symbol:'pc',
+      }});
+      const product=await tx.product.create({data:{
+        companyId:company.id,categoryId:category.id,unitId:unit.id,
+        sku:'PF-'+label+'-'+unique,name:'Fictional product',isStockTracked:false,
+      }});
+      const account=await tx.account.create({data:{
+        companyId:company.id,code:'PF'+label,name:'Fictional test account',
+        type:'ASSET',isGroup:false,
+      }});
+      const expenseCategory=await tx.expenseCategory.create({data:{
+        companyId:company.id,code:'PF'+label,name:'Fictional expense category',
+      }});
+      return {company,user,customer,product,account,expenseCategory};
+    }
+    const a=await tenant('A'),b=await tenant('B');
+    fixtureCompanyId=a.company.id;
+    const quote=await tx.quotation.create({data:{
+      companyId:a.company.id,quotationNumber:'PF-Q-'+unique,
+      customerId:a.customer.id,createdByUserId:a.user.id,status:'DRAFT',
+    }});
+    const line=await tx.quotationLine.create({data:{
+      quotationId:quote.id,productId:a.product.id,
+      quantity:'1',unitPrice:'1',lineTotal:'1',
+    }});
+    const journal=await tx.journalEntry.create({data:{
+      companyId:a.company.id,entryNumber:'PF-J-'+unique,
+      entryDate:new Date('2026-10-20T00:00:00.000Z'),
+      createdById:a.user.id,status:'DRAFT',currency:'INR',
+      description:'Fictional diagnostic journal',
+    }});
+    const journalLine=await tx.journalLine.create({data:{
+      journalEntryId:journal.id,accountId:a.account.id,debit:'1',credit:'0',
+    }});
+    const period=await tx.accountingPeriod.create({data:{
+      companyId:a.company.id,name:'Fictional period',
+      startDate:new Date('2026-10-01T00:00:00.000Z'),
+      endDate:new Date('2026-10-31T00:00:00.000Z'),
+      status:'OPEN',
+    }});
+    const mapping=await tx.companyAccountMapping.create({data:{
+      companyId:a.company.id,accountsReceivableId:a.account.id,
+      salesRevenueId:a.account.id,outputTaxLiabilityId:a.account.id,
+      defaultBankAccountId:a.account.id,
+    }});
+    const expenseMap=await tx.expenseCategoryAccountMapping.create({data:{
+      companyId:a.company.id,categoryId:a.expenseCategory.id,
+      expenseAccountId:a.account.id,
+    }});
+
+    // Legitimate same-company records and NULL optional references should
+    // never raise false positives, even if aggregate row counts grow.
+    const valid=await snapshot(tx);
+    checkUnchanged(baseline,valid,'Valid tenant fixture');
+
+    // Canonical 18-migration FKs verify referenced ID exists, not that
+    // it belongs to the same company. These mutations must be admitted
+    // by the old schema and identified by the source preflight queries.
+    await tx.quotation.update({where:{id:quote.id},data:{
+      customerId:b.customer.id,createdByUserId:b.user.id,
+    }});
+    await tx.quotationLine.update({where:{id:line.id},data:{
+      productId:b.product.id,
+    }});
+    await tx.account.update({where:{id:a.account.id},data:{
+      parentId:b.account.id,
+    }});
+    await tx.journalEntry.update({where:{id:journal.id},data:{
+      createdById:b.user.id,postedById:b.user.id,
+    }});
+    await tx.journalLine.update({where:{id:journalLine.id},data:{
+      accountId:b.account.id,
+    }});
+    await tx.accountingPeriod.update({where:{id:period.id},data:{
+      closedById:b.user.id,
+    }});
+    await tx.companyAccountMapping.update({where:{id:mapping.id},data:{
+      accountsReceivableId:b.account.id,inputTaxCreditId:b.account.id,
+    }});
+    await tx.expenseCategoryAccountMapping.update({where:{id:expenseMap.id},data:{
+      categoryId:b.expenseCategory.id,expenseAccountId:b.account.id,
+    }});
+    const foreign=await snapshot(tx);
+    for(const [id,columns] of Object.entries({
+      Q01:['foreign_customer','foreign_creator'],
+      Q02:['cross_company_product'],A01:['foreign_parent'],
+      J01:['foreign_creator','foreign_poster'],J02:['cross_company_account'],
+      P01:['foreign_closer'],M02:['foreign_category','foreign_account'],
+    })){
+      for(const column of columns)expectDelta(valid,foreign,id,column);
+    }
+    expectDelta(valid,foreign,'M01','foreign_account',1,'accountsReceivableId');
+    expectDelta(valid,foreign,'M01','foreign_account',1,'inputTaxCreditId');
+    // Still DRAFT: no false-positive posted-ledger alarms.
+    for(const column of fields.J03){
+      assert.equal(read(foreign,'J03',column),read(valid,'J03',column));
+    }
+
+    // Orphaned references cannot normally exist due to historical FKs.
+    // Drop precisely named FKs *inside this same disposable transaction*
+    // solely to introduce malformed CI data. The deliberate rollback
+    // below restores every FK and discards every fictional row.
+    const drops=[
+      ['quotations','quotations_customerId_fkey'],
+      ['quotation_lines','quotation_lines_quotationId_fkey'],
+      ['quotation_lines','quotation_lines_productId_fkey'],
+      ['accounts','accounts_parentId_fkey'],
+      ['journal_entries','journal_entries_createdById_fkey'],
+      ['journal_lines','journal_lines_journalEntryId_fkey'],
+      ['journal_lines','journal_lines_accountId_fkey'],
+      ['accounting_periods','accounting_periods_closedById_fkey'],
+      ['company_account_mappings','company_account_mappings_ar_fkey'],
+      ['expense_category_account_mappings',
+        'expense_category_account_mappings_categoryId_fkey'],
+      ['expense_category_account_mappings',
+        'expense_category_account_mappings_expenseAccountId_fkey'],
+    ];
+    for(const [table,fk] of drops){
+      const present=await tx.$queryRawUnsafe(
+        "SELECT count(*)::integer AS n FROM pg_constraint "+
+        "WHERE conrelid=$1::regclass AND conname=$2 AND contype='f'",
+        'public.'+table,fk);
+      assert.equal(present[0].n,1,'Expected canonical FK is missing: '+fk);
+      // Trusted literal identifiers in test source, never user input.
+      await tx.$executeRawUnsafe(
+        'ALTER TABLE public."'+table+'" DROP CONSTRAINT "'+fk+'"');
+    }
+    const missing=randomUUID();
+    await tx.quotation.update({where:{id:quote.id},data:{customerId:missing}});
+    await tx.$executeRawUnsafe(
+      'UPDATE "quotation_lines" SET "quotationId"=$1,"productId"=$1 WHERE id=$2',
+      missing,line.id);
+    await tx.account.update({where:{id:a.account.id},data:{parentId:missing}});
+    await tx.journalEntry.update({where:{id:journal.id},data:{createdById:missing}});
+    await tx.$executeRawUnsafe(
+      'UPDATE "journal_lines" SET "journalEntryId"=$1,"accountId"=$1 WHERE id=$2',
+      missing,journalLine.id);
+    await tx.accountingPeriod.update({where:{id:period.id},data:{closedById:missing}});
+    await tx.companyAccountMapping.update({where:{id:mapping.id},data:{
+      accountsReceivableId:missing,
+    }});
+    await tx.expenseCategoryAccountMapping.update({where:{id:expenseMap.id},data:{
+      categoryId:missing,expenseAccountId:missing,
+    }});
+    const orphan=await snapshot(tx);
+    for(const [id,columns] of Object.entries({
+      Q01:['missing_customer'],Q02:['orphan_quotation','orphan_product'],
+      A01:['missing_parent'],J01:['missing_creator'],
+      J02:['orphan_journal','orphan_account'],P01:['missing_closer'],
+      M02:['missing_category','missing_account'],
+    })){
+      for(const column of columns)expectDelta(valid,orphan,id,column);
+    }
+    expectDelta(valid,orphan,'M01','missing_account',1,'accountsReceivableId');
+    // Optional NULL values never imply missing references.
+    assert.equal(read(orphan,'Q01','missing_converted_order'),
+      read(valid,'Q01','missing_converted_order'));
+    assert.equal(read(orphan,'M01','missing_account','accountsPayableId'),
+      read(valid,'M01','missing_account','accountsPayableId'));
+    assert.equal(read(orphan,'J03','missing_lines'),
+      read(valid,'J03','missing_lines'));
+    throw new Error(rollbackMarker);
+  },{timeout:40000,maxWait:5000}),new RegExp(rollbackMarker));
+
+  // Strong postcondition: no adversarial test state or dropped FKs can
+  // leak into the following temporary composite-FK CI acceptance steps.
+  const after=await snapshot(prisma);
+  assert.deepEqual(after,baseline,
+    'Committed tables must have the exact same aggregate results after rollback');
+  assert.equal(await prisma.company.count({where:{id:fixtureCompanyId}}),0,
+    'Fictional diagnostic company must not survive rollback');
+  const fks=await prisma.$queryRawUnsafe(
+    "SELECT count(*)::integer AS n FROM pg_constraint WHERE conname IN ("+
+    "'quotations_customerId_fkey','quotation_lines_quotationId_fkey',"+
+    "'quotation_lines_productId_fkey','accounts_parentId_fkey',"+
+    "'journal_entries_createdById_fkey','journal_lines_journalEntryId_fkey',"+
+    "'journal_lines_accountId_fkey','accounting_periods_closedById_fkey',"+
+    "'company_account_mappings_ar_fkey',"+
+    "'expense_category_account_mappings_categoryId_fkey',"+
+    "'expense_category_account_mappings_expenseAccountId_fkey') AND contype='f'");
+  assert.equal(fks[0].n,11,'All eleven original FKs must be restored after rollback');
+  console.log('CI_SYNTHETIC_PREFLIGHT_FAULTS valid=no_false_positives foreign=detected orphan=detected rollback=restored F01=not_executed');
+});
