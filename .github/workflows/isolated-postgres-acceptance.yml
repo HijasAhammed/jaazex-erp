@@ -93,6 +93,9 @@ jobs:
       - name: Verify authenticated API boundaries on the same disposable database
         run: node --test --test-concurrency=1 backend/tests/http-auth-tenant.test.cjs
 
+      - name: Validate fictional recovery evidence packets without any DB access
+        # Pure in-memory metadata validation, no restore, no target credential.
+        run: node --test backend/tests/stage2-recovery-evidence-review.test.cjs
       - name: Verify four-company accounting fixture rehearsal
         # New fictional companies only in the disposable GitHub Actions PostgreSQL.
         # Does not touch the guarded local browser launcher or its fixture initializer.

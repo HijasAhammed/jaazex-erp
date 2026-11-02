@@ -60,6 +60,28 @@ writers; expired operator authority or an unreviewed 13-vs-18 pin.
 can enforce only document completeness rules and fictional rollback
 invariants; independently measured restore behavior requires separate
 approved recovery infrastructure and cannot be inferred from CI.
+## Offline recovery evidence packet structural validator (not a restore)
+
+The pure, side-effect-free reviewer at
+`backend/scripts/stage2-recovery-evidence-review.cjs` checks only
+the **shape of metadata supplied for independent review**.
+Companion in-memory tests at
+`backend/tests/stage2-recovery-evidence-review.test.cjs`
+include fake but complete records and missing/invalid references.
+Even a structurally complete record returns
+`executionAuthorized: false` and `protectedReadAuthorized: false`.
+
+It rejects reuse of the protected target as the restore destination,
+missing isolation, connected production writers, missing or placeholder
+evidence fields, mismatched operator/reviewer identities, malformed
+commit SHA, impossible backup/restore UTC chronology and zero duration.
+
+**Limit:** strings and boolean declarations are not independently
+verified proof. An operator could populate every field with fiction.
+A structural PASS therefore never verifies a backup, an isolated
+restore, key custody, real ledger consistency, RTO/RPO or owner
+approval. The separate signed evidence and environment verification
+gates above remain NO-GO.
 ## Recovery decision matrix (review, not commands)
 
 | Failure point | Evidence to preserve | Default response | Never assume |

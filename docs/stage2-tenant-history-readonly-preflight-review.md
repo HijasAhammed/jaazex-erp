@@ -501,6 +501,79 @@ SELECT count(*) FILTER (
 FROM states;
 ~~~
 
+
+### S03 — supplier payment settlement linkage and balance review
+
+*Requires migration 18.* The single-column historical supplier-payment
+foreign keys ensure existence, but do not guarantee same-company supplier
+and invoice, matching supplier on the invoice, matching currency or a
+consistent settlement amount. Report counts rather than editing records.
+Positive payments may represent multiple settlements; invoice
+\`paidAmount\` and \`balanceAmount\` are historical business fields that
+require audit and status review before deciding whether a mismatch is
+genuine. Never classify a full preflight as clear from this query alone.
+
+~~~sql
+WITH payment_links AS (
+  SELECT p.id, p."companyId" AS payment_company,
+         p."supplierId" AS payment_supplier,
+         p."supplierInvoiceId" AS invoice_id,
+         p.currency AS payment_currency,
+         bi.id AS matched_invoice,
+         bi."companyId" AS invoice_company,
+         bi."supplierId" AS invoice_supplier,
+         bi.currency AS invoice_currency,
+         s.id AS matched_supplier,
+         s."companyId" AS supplier_company
+  FROM public."SupplierPayment" p
+  LEFT JOIN public."SupplierInvoice" bi
+    ON bi.id = p."supplierInvoiceId"
+  LEFT JOIN public.suppliers s ON s.id = p."supplierId"
+), settlement AS (
+  SELECT bi.id AS invoice_id,
+         bi."totalAmount" AS invoice_total,
+         bi."paidAmount" AS recorded_paid,
+         bi."balanceAmount" AS recorded_balance,
+         coalesce(sum(p.amount),0) AS payments_total
+  FROM public."SupplierInvoice" bi
+  LEFT JOIN public."SupplierPayment" p
+    ON p."supplierInvoiceId" = bi.id
+  GROUP BY bi.id
+)
+SELECT count(*) FILTER (
+         WHERE matched_invoice IS NULL
+       ) AS missing_invoice,
+       count(*) FILTER (
+         WHERE matched_supplier IS NULL
+       ) AS missing_supplier,
+       count(*) FILTER (
+         WHERE matched_invoice IS NOT NULL
+           AND invoice_company <> payment_company
+       ) AS foreign_invoice,
+       count(*) FILTER (
+         WHERE matched_supplier IS NOT NULL
+           AND supplier_company <> payment_company
+       ) AS foreign_supplier,
+       count(*) FILTER (
+         WHERE matched_invoice IS NOT NULL
+           AND invoice_supplier <> payment_supplier
+       ) AS invoice_supplier_mismatch,
+       count(*) FILTER (
+         WHERE matched_invoice IS NOT NULL
+           AND invoice_currency <> payment_currency
+       ) AS payment_invoice_currency_mismatch,
+       (SELECT count(*) FROM settlement
+        WHERE payments_total > invoice_total
+       ) AS oversettled_invoices,
+       (SELECT count(*) FROM settlement
+        WHERE recorded_paid + recorded_balance <> invoice_total
+       ) AS recorded_balance_mismatch,
+       (SELECT count(*) FROM settlement
+        WHERE recorded_paid <> payments_total
+       ) AS recorded_vs_payments_mismatch
+FROM payment_links;
+~~~
+
 ### P01 — period closer identity
 
 *Requires migration 17.* `closedById` is optional.
@@ -632,7 +705,7 @@ A guarded acceptance test at
 **these exact SQL templates** from the Markdown packet and, after
 synthetic fixtures plus exactly 18 checked-in migrations, runs
 \`EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON)\` and SELECT results for
-C01–C04, Q01–Q02, A01–A02, J01–J03, S01–S02, P01, M01–M02. The test runs
+C01–C04, Q01–Q02, A01–A02, J01–J03, S01–S03, P01, M01–M02. The test runs
 *before* proposed CI-only composite constraints/child company columns.
 It rejects unexpected migration states, changed SQL IDs, missing
 required tables, writable/multi-statement query text and results with
@@ -736,10 +809,34 @@ results unchanged after an intentionally aborted transaction. This
 does not test every supplier state-machine transition, evidence of
 actual supplier settlement, period posting policy or input tax credit.
 Those remain independent operational and finance-policy decisions.
+## Supplier settlement negatives and recovery packet structural validation
+
+Disposable-CI S03 checks a fictional invoice with matching same-tenant
+supplier/payment, positive settlement, matched currency, and consistent
+`totalAmount = paidAmount + balanceAmount`. Each negative change
+(wrong-company invoice, foreign supplier, wrong supplier/invoice link,
+currency drift, over-settlement, recorded balance and payment-sum drift)
+must increment the corresponding review counter. The test aborts the
+one transaction and confirms the original aggregate counters and
+fictional tenant state are restored.
+
+These are **diagnostic counts**, not a settlement ledger approval:
+historical allocations, refunds, payment reversals and status
+transitions need independent reconciliation before remediation.
+
+An additional **pure in-memory** recovery evidence validator checks
+that a proposed isolated-restore evidence packet has all required
+fields, distinct target/restore identities, an independent reviewer,
+coherent UTC order and explicit writer isolation. Its result is only
+`structurallyReviewable`; even a complete synthetic packet returns
+`executionAuthorized: false` and `protectedReadAuthorized: false`.
+Missing references, stale/pending placeholders, original destination
+reuse, connected production writers, self-review and impossible
+timestamps are blocked. No backup or restore is performed.
 ## 4. Redacted result and independent sign-off template
 
 Capture one record per query ID (**C01-C04, Q01-Q02, A01-A02,
-J01-J03, S01-S02, P01, M01-M02, F01**) without raw customer, user, supplier,
+J01-J03, S01-S03, P01, M01-M02, F01**) without raw customer, user, supplier,
 account or finance identifiers in GitHub.
 
 | Field | Value |

@@ -23,7 +23,7 @@ after(async()=>{await prisma.$disconnect();});
 
 const packet=path.resolve('docs/stage2-tenant-history-readonly-preflight-review.md');
 const executable=['C01','C02','C03','C04','Q01','Q02','A01','A02',
-  'J01','J02','J03','S01','S02','P01','M01','M02'];
+  'J01','J02','J03','S01','S02','S03','P01','M01','M02'];
 const futureOnly='F01';
 const all=[...executable,futureOnly];
 
@@ -61,10 +61,10 @@ function extractReviewQueries(markdown){
   return sql;
 }
 
-test('source packet includes 16 read-only 18-migration queries and blocked future F01',()=>{
+test('source packet includes 17 read-only 18-migration queries and blocked future F01',()=>{
   const source=fs.readFileSync(packet,'utf8');
   const sql=extractReviewQueries(source);
-  assert.equal(sql.size,17);
+  assert.equal(sql.size,18);
   for(const id of executable)assert(sql.has(id));
   assert.match(sql.get(futureOnly),/FROM public\.quotation_lines l/);
   assert.match(sql.get(futureOnly),/FROM public\.journal_lines l/);
@@ -78,6 +78,7 @@ test('source packet includes 16 read-only 18-migration queries and blocked futur
   assert.match(recovery,/Independent backup and isolated-restore evidence acceptance criteria/);
   assert.match(recovery,/No actual evidence is supplied or inspected here/);
   assert.match(recovery,/Post-snapshot writes/);
+  assert.match(recovery,/Offline recovery evidence packet structural validator/);
 });
 
 test('EXPLAIN ANALYZE reviewer packet on fictional 18-migration CI database only',async()=>{
@@ -142,7 +143,7 @@ test('EXPLAIN ANALYZE reviewer packet on fictional 18-migration CI database only
       if(id==='C02')assert.equal(rows.length,18);
       if(id==='C03')assert(rows.length>20);
       if(id==='C04')assert(rows.length>0);
-      if(['Q01','Q02','A01','A02','J01','J02','J03','S01','S02','P01','M02'].includes(id)){
+      if(['Q01','Q02','A01','A02','J01','J02','J03','S01','S02','S03','P01','M02'].includes(id)){
         assert.equal(rows.length,1,'Aggregate query shape changed: '+id);
       }
       observed.push({
@@ -161,7 +162,7 @@ test('EXPLAIN ANALYZE reviewer packet on fictional 18-migration CI database only
       console.log('CI_SYNTHETIC_PREFLIGHT_PLAN '+JSON.stringify(metric));
     }
     console.log('CI_SYNTHETIC_FUTURE_ONLY F01=SKIPPED_ABSENT_COLUMNS');
-    console.log('CI_SYNTHETIC_PREFLIGHT_SUMMARY 16 read-only SELECT plans + results PASS; no protected access; not production latency evidence.');
+    console.log('CI_SYNTHETIC_PREFLIGHT_SUMMARY 17 read-only SELECT plans + results PASS; no protected access; not production latency evidence.');
   },{timeout:90000,maxWait:5000});
 });
 
@@ -941,4 +942,122 @@ test('CI-only supplier invoice/payment lifecycle and ledger drift diagnostics ro
     'Supplier diagnostic rollback must restore the full aggregate baseline');
   assert.equal(await prisma.company.count({where:{id:tenantId}}),0);
   console.log('CI_SYNTHETIC_SUPPLIER_LIFECYCLE valid=no_false_positives invoice=detected payment=detected source=detected ledger=detected rollback=restored');
+});
+
+
+test('CI-only supplier settlement linkage and balance anomalies roll back',async()=>{
+  // Historical review S03 and synthetic rows only; no posting service is
+  // invoked, no real payment is allocated, no protected DB is accessed.
+  const {randomUUID}=require('node:crypto');
+  const sql=extractReviewQueries(fs.readFileSync(packet,'utf8'));
+  async function snap(client){return (await client.$queryRawUnsafe(sql.get('S03')))[0];}
+  const counters=[
+    'missing_invoice','missing_supplier','foreign_invoice','foreign_supplier',
+    'invoice_supplier_mismatch','payment_invoice_currency_mismatch',
+    'oversettled_invoices','recorded_balance_mismatch',
+    'recorded_vs_payments_mismatch',
+  ];
+  function delta(a,b,key,n=1){
+    assert.equal(Number(b[key]),Number(a[key])+n,'Supplier S03 '+key);
+  }
+  const baseline=await snap(prisma);
+  const tag=randomUUID().replaceAll('-','');
+  let cid;
+  const marker='CI_SUPPLIER_SETTLEMENT_ROLLBACK';
+  await assert.rejects(()=>prisma.$transaction(async tx=>{
+    await tx.$executeRawUnsafe("SET LOCAL statement_timeout = '4000ms'");
+    await tx.$executeRawUnsafe("SET LOCAL lock_timeout = '500ms'");
+    const applied=await tx.$queryRawUnsafe(
+      'SELECT count(*)::integer AS n FROM public."_prisma_migrations" '+
+      'WHERE "finished_at" IS NOT NULL AND "rolled_back_at" IS NULL');
+    assert.equal(applied[0].n,18);
+    const role=await tx.role.create({data:{
+      name:'CI_SETTLEMENT_'+tag,isSystem:false,
+    }});
+    async function tenant(label){
+      const company=await tx.company.create({data:{
+        companyCode:'CI-SETTLEMENT-'+label+'-'+tag,
+        name:'Synthetic settlement '+label,country:'INDIA',currency:'INR',
+      }});
+      const user=await tx.user.create({data:{
+        companyId:company.id,roleId:role.id,
+        email:'ci-settlement-'+label+'-'+tag+'@ci.invalid',
+        fullName:'Synthetic vendor reviewer',passwordHash:'CI_NON_LOGIN_FIXTURE',
+      }});
+      const supplier=await tx.supplier.create({data:{
+        companyId:company.id,supplierCode:'CI-SET-'+label+'-'+tag,
+        name:'Fictional vendor',country:'INDIA',currency:'INR',
+      }});
+      const bill=await tx.supplierInvoice.create({data:{
+        companyId:company.id,supplierId:supplier.id,createdByUserId:user.id,
+        supplierInvoiceNumber:'CI-BILL-'+label+'-'+tag,
+        supplierInvoiceReferenceNormalized:('CI-BILL-'+label+'-'+tag).toUpperCase(),
+        internalRefNumber:'CI-BREF-'+label+'-'+tag,
+        invoiceDate:new Date('2026-10-20T00:00:00.000Z'),
+        dueDate:new Date('2026-10-30T00:00:00.000Z'),
+        status:'PARTIALLY_PAID',currency:'INR',totalAmount:'20.00',
+        paidAmount:'6.00',balanceAmount:'14.00',totalTax:'0.00',
+      }});
+      const payment=await tx.supplierPayment.create({data:{
+        companyId:company.id,supplierId:supplier.id,
+        supplierInvoiceId:bill.id,createdByUserId:user.id,
+        paymentNumber:'CI-SET-PAY-'+label+'-'+tag,
+        amount:'6.00',currency:'INR',
+      }});
+      return {company,user,supplier,bill,payment};
+    }
+    const a=await tenant('A'),b=await tenant('B');
+    cid=a.company.id;
+    const valid=await snap(tx);
+    for(const key of counters)delta(baseline,valid,key,0);
+    // FK membership alone permits changing to a foreign invoice.
+    await tx.supplierPayment.update({where:{id:a.payment.id},data:{
+      supplierInvoiceId:b.bill.id,
+    }});
+    const foreign=await snap(tx);
+    delta(valid,foreign,'foreign_invoice');
+    delta(valid,foreign,'invoice_supplier_mismatch');
+    await tx.supplierPayment.update({where:{id:a.payment.id},data:{
+      supplierInvoiceId:a.bill.id,
+    }});
+    await tx.supplierPayment.update({where:{id:a.payment.id},data:{
+      supplierId:b.supplier.id,
+    }});
+    const supplier=await snap(tx);
+    delta(valid,supplier,'foreign_supplier');
+    delta(valid,supplier,'invoice_supplier_mismatch');
+    await tx.supplierPayment.update({where:{id:a.payment.id},data:{
+      supplierId:a.supplier.id,
+    }});
+    await tx.supplierPayment.update({where:{id:a.payment.id},data:{
+      currency:'AED',
+    }});
+    delta(valid,await snap(tx),'payment_invoice_currency_mismatch');
+    await tx.supplierPayment.update({where:{id:a.payment.id},data:{
+      currency:'INR',
+    }});
+    await tx.supplierPayment.update({where:{id:a.payment.id},data:{
+      amount:'21.00',
+    }});
+    delta(valid,await snap(tx),'oversettled_invoices');
+    await tx.supplierPayment.update({where:{id:a.payment.id},data:{
+      amount:'6.00',
+    }});
+    await tx.supplierInvoice.update({where:{id:a.bill.id},data:{
+      paidAmount:'7.00',
+    }});
+    const balance=await snap(tx);
+    delta(valid,balance,'recorded_balance_mismatch');
+    delta(valid,balance,'recorded_vs_payments_mismatch');
+    await tx.supplierInvoice.update({where:{id:a.bill.id},data:{
+      paidAmount:'6.00',
+    }});
+    assert.deepEqual(await snap(tx),valid,
+      'Supplier settlement faults must restore exact valid counters');
+    throw new Error(marker);
+  },{timeout:40000,maxWait:5000}),new RegExp(marker));
+  assert.deepEqual(await snap(prisma),baseline,
+    'Rollback must restore exact settlement aggregate baseline');
+  assert.equal(await prisma.company.count({where:{id:cid}}),0);
+  console.log('CI_SYNTHETIC_SUPPLIER_SETTLEMENT valid=no_false_positives foreign=detected currency=detected oversettled=detected balances=detected rollback=restored');
 });
