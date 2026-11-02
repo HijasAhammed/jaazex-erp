@@ -17,6 +17,32 @@ and security run
 both PASS **only on disposable CI**. A future new commit must have
 its own same-SHA green checks; prior passes are not transferable approval.
 
+**Latest isolated verification (2026-11-02):** source commit
+`4f7d93dd5ecbb138a16ff977059a264e19c7522d` passed
+[PostgreSQL tenant/rollback CI](https://github.com/HijasAhammed/jaazex-erp/actions/runs/41457083245)
+and [dependency/security CI](https://github.com/HijasAhammed/jaazex-erp/actions/runs/41457083246).
+The expanded recovery-metadata tests remain **structural/synthetic only**;
+they do not supply protected database access, an independent restore,
+verified RTO/RPO or execution approval. Historical CI evidence above remains
+historical; no approval gate is satisfied by these new runs.
+
+**Five-migration source recheck (2026-11-02, no execution):**
+`20261021180000_expense_recording` has composite tenant FKs for expense
+category, optional supplier and creator. In contrast,
+`20261021200000_quotations_management` links customer/creator/converted
+order and line product by ID alone; `20261021220000_accounting_general_ledger`
+links account parent, journal actors and line accounts by ID alone;
+`20261021230000_accounting_periods_and_sales_posting` links period closer
+and mapping accounts by ID alone; and
+`20261021235000_supplier_finance_and_expense_posting` links new
+mapping-account/category associations by ID alone. These are database-layer
+tenant-ownership review gaps, **not evidence of an exploitable API path**.
+Disposable CI rehearses selected proposed composite constraints, but those
+candidate constraints are not checked-in protected migrations. A further
+review must cover the exact composite keys, NULL/delete behavior,
+historical data, Prisma writers, fixtures, grants and financial policy;
+the 13-migration guard remains unchanged.
+
 **Protected compatibility gate:** existing browser launcher pins **13**
 checksummed migrations; this repo has **18**. The deliberate
 `UNEXPECTED_LOCAL_MIGRATION` refusal must remain in place.
