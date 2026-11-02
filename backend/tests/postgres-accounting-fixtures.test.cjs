@@ -303,6 +303,19 @@ test('four fictional CI company scenarios preserve tax flags and tenant-scoped a
   assert.equal(ledger.postedTotals.find(x => x.companyId === uae.company.id).currency, 'AED');
   assert.equal(audits.filter(a => a.event === 'JOURNAL_ENTRY_POSTED' &&
     a.details?.entityId === postedIndia.id).length, 1, 'Replay must not create another posting audit');
+  // Prove one tenant-owned posting audit per successful journal, not merely one
+  // matching India audit among additional or cross-tenant posting records.
+  const postingAudits = audits.filter(a => a.event === 'JOURNAL_ENTRY_POSTED');
+  assert.equal(postingAudits.length, 2,
+    'Exactly two successful postings must emit exactly two posting audits');
+  assert.deepEqual(
+    postingAudits.map(a => [a.companyId, a.details?.entityId].join(':')).sort(),
+    [
+      [india.company.id, postedIndia.id].join(':'),
+      [uae.company.id, postedUae.id].join(':'),
+    ].sort(),
+    'Each successful journal must have one audit in its own tenant',
+  );
   assert.equal(await prisma.accountingPeriod.count({
     where: { companyId: uae.company.id, status: 'OPEN' },
   }), 1);
