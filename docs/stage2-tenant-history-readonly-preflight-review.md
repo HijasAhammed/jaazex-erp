@@ -373,9 +373,9 @@ WITH ledger AS (
     ON j."sourceType" = 'SALES_INVOICE' AND si.id = j."sourceId"
   LEFT JOIN public.customer_payments cp
     ON j."sourceType" = 'CUSTOMER_PAYMENT' AND cp.id = j."sourceId"
-  LEFT JOIN public.supplier_invoices bi
+  LEFT JOIN public."SupplierInvoice" bi
     ON j."sourceType" = 'SUPPLIER_INVOICE' AND bi.id = j."sourceId"
-  LEFT JOIN public.supplier_payments bp
+  LEFT JOIN public."SupplierPayment" bp
     ON j."sourceType" = 'SUPPLIER_PAYMENT' AND bp.id = j."sourceId"
 )
 SELECT count(*) FILTER (
