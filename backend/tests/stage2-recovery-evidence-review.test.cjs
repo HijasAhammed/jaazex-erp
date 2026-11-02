@@ -101,3 +101,42 @@ test('chronology, retention, and recovery numbers refuse contradictory claims',(
   const nan=example();nan.measuredRestoreSeconds=Number.NaN;
   blocked(nan,'INVALID_NUMBER_measuredRestoreSeconds');
 });
+
+test('missing flags, placeholder references, and normalized identity collisions fail closed',()=>{
+  const stringIsolation=example();stringIsolation.restoreIsolated='true';
+  blocked(stringIsolation,'ISOLATION_NOT_CONFIRMED');
+  const unknownWriters=example();unknownWriters.productionWritersConnected='false';
+  blocked(unknownWriters,'WRITERS_NOT_FENCED');
+  const placeholder=example();placeholder.writerFenceEvidenceRef='  PENDING  ';
+  blocked(placeholder,'MISSING_writerFenceEvidenceRef');
+  const empty=example();empty.restoredMigrationManifestRef='  ';
+  blocked(empty,'MISSING_restoredMigrationManifestRef');
+  const paddedAlias=example();paddedAlias.restoreTargetAlias='  SYNTHETIC-SOURCE  ';
+  blocked(paddedAlias,'RESTORE_REUSES_SOURCE_TARGET');
+  const paddedReviewer=example();paddedReviewer.independentReviewerId='  FICTIONAL-OPERATOR  ';
+  blocked(paddedReviewer,'REVIEW_NOT_INDEPENDENT');
+});
+test('invalid recovery thresholds and impossible dates are rejected without granting access',()=>{
+  const negativeRto=example();negativeRto.approvedRtoSeconds=-1;
+  blocked(negativeRto,'INVALID_NUMBER_approvedRtoSeconds');
+  const zeroRestore=example();zeroRestore.measuredRestoreSeconds=0;
+  blocked(zeroRestore,'INVALID_NUMBER_measuredRestoreSeconds');
+  const infiniteLag=example();infiniteLag.measuredRecoveryPointLagSeconds=Infinity;
+  blocked(infiniteLag,'INVALID_NUMBER_measuredRecoveryPointLagSeconds');
+  const stringRpo=example();stringRpo.approvedRpoSeconds='60';
+  blocked(stringRpo,'INVALID_NUMBER_approvedRpoSeconds');
+  const invalidLeap=example();invalidLeap.backupCompletedUtc='2026-02-29T10:00:00Z';
+  blocked(invalidLeap,'INVALID_UTC_backupCompletedUtc');
+  const noTimezone=example();noTimezone.reviewCompletedUtc='2026-01-02T10:30:00+00:00';
+  blocked(noTimezone,'INVALID_UTC_reviewCompletedUtc');
+});
+test('exact declared RTO/RPO boundary is structurally reviewable but never authorized',()=>{
+  const edge=example();
+  edge.approvedRtoSeconds=edge.measuredRestoreSeconds;
+  edge.approvedRpoSeconds=edge.measuredRecoveryPointLagSeconds;
+  const result=review(edge);
+  assert.equal(result.structurallyReviewable,true);
+  assert.deepEqual(result.blockers,[]);
+  assert.equal(result.executionAuthorized,false);
+  assert.equal(result.protectedReadAuthorized,false);
+});
