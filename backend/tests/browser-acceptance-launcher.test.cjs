@@ -54,6 +54,31 @@ test('checkpoint requires exact identity, ready state, fixture and baseline meta
   negativeLedger.baseline.ledger.postedCount = -1;
   rejected(() => launcher.validateCheckpoint(negativeLedger));
 });
+
+test('future four-fixture checkpoints cannot silently reuse signed three-fixture contract', () => {
+  const old = checkpoint();
+  assert.equal(old.fixtures.length, 3);
+  assert.equal(Object.keys(launcher.MIGRATIONS).length, 13);
+  const proposedFourth = {
+    companyId: crypto.randomUUID(),
+    userId: crypto.randomUUID(),
+    country: 'INDIA',
+    currency: 'INR',
+    restricted: false,
+  };
+  const expanded = { ...old, fixtures: [...old.fixtures, proposedFourth] };
+  rejected(() => launcher.validateCheckpoint(expanded));
+  const key = crypto.randomBytes(32).toString('hex');
+  rejected(() => launcher.verifySigned(launcher.signed(expanded, key), key));
+  const extraMigration = {
+    ...launcher.MIGRATIONS,
+    '20990101000000_unapproved_stage2': 'a'.repeat(64),
+  };
+  rejected(() => launcher.validateCheckpoint({ ...old, migrations: extraMigration }));
+  rejected(() => launcher.verifySigned(
+    launcher.signed({ ...old, migrations: extraMigration }, key), key));
+});
+
 test('signed checkpoint refuses edits and wrong keys', () => {
   const key = crypto.randomBytes(32).toString('hex'), c = checkpoint();
   const envelope = launcher.signed(c, key);
