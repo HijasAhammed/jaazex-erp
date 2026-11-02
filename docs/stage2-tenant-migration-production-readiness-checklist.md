@@ -43,6 +43,24 @@ review must cover the exact composite keys, NULL/delete behavior,
 historical data, Prisma writers, fixtures, grants and financial policy;
 the 13-migration guard remains unchanged.
 
+**Writer compatibility follow-up (2026-11-02, source/CI review only):**
+`backend/tests/ci-prisma-tenant-compatibility.test.cjs` inventories exactly
+two quotation nested-line create sites and six journal nested-line create
+sites. Its temporary shadow Prisma schema/client tests require tenant IDs
+on direct child creates but allow the tenant to be supplied by the parent
+for nested creates. Separate disposable PostgreSQL tests rehearse both
+old/new Client nested writes, cross-tenant rejection, NULL ownership
+refusal, concurrent writers, and trigger install/removal lock failures.
+These are *candidate-only*, not a compatible production rollout.
+In the CI-only hard-cutover rehearsal, legacy nested writes continue
+while the child-owner trigger is installed, then fail NOT NULL after
+the trigger is removed. **Removing that guard while legacy writers are
+still active is unsafe.** The proposed production migration therefore
+requires an independently approved writer-version inventory, old-writer
+drain or compatible bridge, lock/rollback plan, and real-browser
+regression evidence; no trigger, launcher pin or canonical Prisma
+schema was changed in this review.
+
 **Protected compatibility gate:** existing browser launcher pins **13**
 checksummed migrations; this repo has **18**. The deliberate
 `UNEXPECTED_LOCAL_MIGRATION` refusal must remain in place.
