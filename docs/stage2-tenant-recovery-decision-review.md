@@ -32,6 +32,34 @@ measurement or an authorization to roll back protected data.
 - [ ] Independent DB/security and owner sign-offs for each specific stage,
   named abort/restoration authority, escalation channel and expiry.
 
+## Independent backup and isolated-restore evidence acceptance criteria
+
+**Evidence remains entirely MISSING/UNVERIFIED.** A CI transaction abort
+must never be relabelled backup success. The future authorized DBA and
+independent reviewer need an immutable package that demonstrates:
+
+| Evidence field | Reviewer must verify | Failure response |
+| --- | --- | --- |
+| Origin and scope | Approved target alias, tenant set, PostgreSQL version, schema/migration SHA, backup method, provider/account identity without credentials | STOP on unknown/wrong source or unapplied migration state |
+| Backup completion | Backup ID, consistent snapshot/PITR position, start/finish UTC, checksum/integrity status, encryption and key custody, retention/expiry and independent location | STOP on missing/expired/inaccessible point |
+| Restore isolation | Different approved restore destination, no connected business writers, permitted roles, distinct network and connection verification | STOP if restore targets original/production or unknown destination |
+| Restored history and constraints | Matching migration IDs/checksums, tables, uniqueness, FKs (including column-specific converted-order delete), trigger state and roles/RLS | STOP on semantic/catalog drift |
+| Tenant and GL data | Before/after aggregate row counts and selected digests, quotation/journal tenant links, posted debit/credit totals, source document links, idempotency and audit coverage | STOP on unexplained count/digest mismatch |
+| Recovery performance | Actual measured restore start/finish, WAL/PITR lag, measured data-loss exposure and separately signed numeric RTO/RPO objectives | STOP if targets unmeasured or breached |
+| Post-snapshot writes | Enumerated writes since recovery position, reconciliation/replay/compensation scope, observed gaps and business owner acceptance | STOP if newer writes cannot be accounted for |
+| Evidence integrity and sign-off | Immutable redacted evidence reference, UTC collection times, collector, independent DBA/security review, approved retention and named restore decision authority | STOP without independent authorization |
+
+**Review cases that must be rejected:** backup exists but no isolated
+restore; restored cluster version differs without an approved
+compatibility analysis; row count matches but FK/audit/ledger differs;
+unclear cutover write exposure; an untested point-in-time recovery
+claim; missing key custody; restored copy still reachable by old
+writers; expired operator authority or an unreviewed 13-vs-18 pin.
+
+**No actual evidence is supplied or inspected here.** Synthetic CI
+can enforce only document completeness rules and fictional rollback
+invariants; independently measured restore behavior requires separate
+approved recovery infrastructure and cannot be inferred from CI.
 ## Recovery decision matrix (review, not commands)
 
 | Failure point | Evidence to preserve | Default response | Never assume |

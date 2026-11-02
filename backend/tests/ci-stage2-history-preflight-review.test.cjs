@@ -75,6 +75,9 @@ test('source packet includes 16 read-only 18-migration queries and blocked futur
   assert.match(recovery,/NOT TESTED/);
   assert.match(recovery,/Never roll back application alone/);
   assert.match(recovery,/Emergency restore after new business writes/);
+  assert.match(recovery,/Independent backup and isolated-restore evidence acceptance criteria/);
+  assert.match(recovery,/No actual evidence is supplied or inspected here/);
+  assert.match(recovery,/Post-snapshot writes/);
 });
 
 test('EXPLAIN ANALYZE reviewer packet on fictional 18-migration CI database only',async()=>{
@@ -738,4 +741,204 @@ test('CI-only converted order, account cycle and source reconciliation anomalies
     "AND conname='quotations_convertedSalesOrderId_fkey'");
   assert.equal(fk[0].n,1,'Converted order FK must survive atomic rollback');
   console.log('CI_SYNTHETIC_SOURCE_CYCLE converted=detected cycles=detected source=detected ledger=detected rollback=restored');
+});
+
+
+test('CI-only supplier invoice/payment lifecycle and ledger drift diagnostics roll back',async()=>{
+  // No finance policy override or source posting call: this tests the
+  // reviewed historical SELECTs, using synthetic rows only in one
+  // deliberately aborted transaction at the exact localhost CI URL.
+  const {randomUUID}=require('node:crypto');
+  const sql=extractReviewQueries(fs.readFileSync(packet,'utf8'));
+  const ids=['S01','S02','J03'];
+  async function snapshot(client){
+    const s={};
+    for(const id of ids)s[id]=(await client.$queryRawUnsafe(sql.get(id)))[0];
+    return s;
+  }
+  function delta(a,b,id,field,n=1){
+    assert.equal(Number(b[id][field]),Number(a[id][field])+n,
+      'Synthetic supplier preflight '+id+'.'+field+' delta '+n);
+  }
+  const baseline=await snapshot(prisma);
+  const tag=randomUUID().replaceAll('-','');
+  let tenantId;
+  const marker='CI_SUPPLIER_HISTORY_DIAGNOSTICS_ABORT';
+  await assert.rejects(()=>prisma.$transaction(async tx=>{
+    await tx.$executeRawUnsafe("SET LOCAL lock_timeout = '500ms'");
+    await tx.$executeRawUnsafe("SET LOCAL statement_timeout = '4000ms'");
+    const count=await tx.$queryRawUnsafe(
+      'SELECT count(*)::integer AS n FROM public."_prisma_migrations" '+
+      'WHERE "finished_at" IS NOT NULL AND "rolled_back_at" IS NULL');
+    assert.equal(count[0].n,18,'Expected exactly 18 applied CI migrations');
+
+    const role=await tx.role.create({data:{
+      name:'CI_SUPPLIER_REVIEW_'+tag,isSystem:false,
+    }});
+    async function tenant(label){
+      const company=await tx.company.create({data:{
+        companyCode:'CI-SUP-HISTORY-'+label+'-'+tag,
+        name:'Fictional supplier preflight '+label,
+        country:'INDIA',currency:'INR',
+      }});
+      const user=await tx.user.create({data:{
+        companyId:company.id,roleId:role.id,
+        email:'ci-supplier-history-'+label+'-'+tag+'@ci.invalid',
+        fullName:'Fictional vendor reviewer',passwordHash:'CI_NON_LOGIN_FIXTURE',
+      }});
+      const supplier=await tx.supplier.create({data:{
+        companyId:company.id,supplierCode:'CI-V-'+label+'-'+tag,
+        name:'Fictional supplier '+label,country:'INDIA',currency:'INR',
+      }});
+      const bill=await tx.supplierInvoice.create({data:{
+        companyId:company.id,supplierId:supplier.id,createdByUserId:user.id,
+        supplierInvoiceNumber:'CI-VENDOR-'+label+'-'+tag,
+        internalRefNumber:'CI-BILL-'+label+'-'+tag,
+        supplierInvoiceReferenceNormalized:'CI-VENDOR-'+label+'-'+tag,
+        invoiceDate:new Date('2026-10-20T00:00:00.000Z'),
+        dueDate:new Date('2026-10-30T00:00:00.000Z'),
+        status:'FINALIZED',currency:'INR',totalAmount:'20.00',
+        balanceAmount:'20.00',totalTax:'0.00',
+      }});
+      const payment=await tx.supplierPayment.create({data:{
+        companyId:company.id,supplierId:supplier.id,
+        supplierInvoiceId:bill.id,createdByUserId:user.id,
+        paymentNumber:'CI-SUP-PAY-'+label+'-'+tag,
+        paymentDate:new Date('2026-10-21T00:00:00.000Z'),
+        amount:'6.00',currency:'INR',
+      }});
+      return {company,user,supplier,bill,payment};
+    }
+    const a=await tenant('A'),b=await tenant('B');
+    tenantId=a.company.id;
+    const debitAccount=await tx.account.create({data:{
+      companyId:a.company.id,code:'CI_SA',name:'Fictional supplier debit',
+      type:'ASSET',
+    }});
+    const creditAccount=await tx.account.create({data:{
+      companyId:a.company.id,code:'CI_SL',name:'Fictional supplier credit',
+      type:'LIABILITY',
+    }});
+    async function journal(suffix,sourceType,sourceId,amount){
+      const j=await tx.journalEntry.create({data:{
+        companyId:a.company.id,entryNumber:'CI-SH-J-'+suffix+'-'+tag,
+        entryDate:new Date('2026-10-21T00:00:00.000Z'),
+        createdById:a.user.id,status:'POSTED',
+        currency:'INR',description:'Fictional supplier journal',
+        totalDebit:amount,totalCredit:amount,sourceType,sourceId,
+      }});
+      const debit=await tx.journalLine.create({data:{
+        journalEntryId:j.id,accountId:debitAccount.id,
+        debit:amount,credit:'0.00',
+      }});
+      await tx.journalLine.create({data:{
+        journalEntryId:j.id,accountId:creditAccount.id,
+        debit:'0.00',credit:amount,
+      }});
+      return {entry:j,debit};
+    }
+    const billJournal=await journal('B','SUPPLIER_INVOICE',a.bill.id,'20.00');
+    const paymentJournal=await journal('P','SUPPLIER_PAYMENT',a.payment.id,'6.00');
+    const valid=await snapshot(tx);
+    for(const [id,fields] of Object.entries({
+      S01:['incomplete_source_pair','missing_source','foreign_source',
+        'posted_source_amount_mismatch','posted_source_line_mismatch'],
+      S02:['posted_unfinalized_sales_invoice',
+        'posted_unfinalized_supplier_invoice',
+        'posted_nonpositive_customer_payment',
+        'posted_nonpositive_supplier_payment','unknown_posted_source_type',
+        'unposted_source_journal','posted_source_currency_mismatch'],
+      J03:['bad_header_balance','missing_lines','header_vs_lines_mismatch'],
+    })){
+      for(const field of fields)delta(baseline,valid,id,field,0);
+    }
+    // Supplier bill policy and history: a DRAFT source linked to a
+    // POSTED journal must be classified for independent review.
+    await tx.supplierInvoice.update({where:{id:a.bill.id},data:{
+      status:'DRAFT',
+    }});
+    delta(valid,await snapshot(tx),'S02','posted_unfinalized_supplier_invoice');
+    await tx.supplierInvoice.update({where:{id:a.bill.id},data:{
+      status:'FINALIZED',
+    }});
+
+    await tx.supplierPayment.update({where:{id:a.payment.id},data:{
+      amount:'0.00',
+    }});
+    const zeroPayment=await snapshot(tx);
+    delta(valid,zeroPayment,'S02','posted_nonpositive_supplier_payment');
+    delta(valid,zeroPayment,'S01','posted_source_amount_mismatch');
+    await tx.supplierPayment.update({where:{id:a.payment.id},data:{
+      amount:'6.00',
+    }});
+
+    for(const [model,record] of [
+      ['supplierInvoice',a.bill],['supplierPayment',a.payment],
+    ]){
+      await tx[model].update({where:{id:record.id},data:{currency:'AED'}});
+      delta(valid,await snapshot(tx),'S02','posted_source_currency_mismatch');
+      await tx[model].update({where:{id:record.id},data:{currency:'INR'}});
+    }
+
+    // Neither polymorphic source link has a canonical database FK:
+    // wrong-tenant and missing records must be found by S01.
+    for(const [j,foreignId,correctId] of [
+      [billJournal.entry,b.bill.id,a.bill.id],
+      [paymentJournal.entry,b.payment.id,a.payment.id],
+    ]){
+      await tx.journalEntry.update({where:{id:j.id},data:{
+        sourceId:foreignId,
+      }});
+      const foreign=await snapshot(tx);
+      delta(valid,foreign,'S01','foreign_source');
+      delta(valid,foreign,'S01','missing_source',0);
+      await tx.journalEntry.update({where:{id:j.id},data:{
+        sourceId:randomUUID(),
+      }});
+      const missing=await snapshot(tx);
+      delta(valid,missing,'S01','missing_source');
+      delta(valid,missing,'S01','foreign_source',0);
+      await tx.journalEntry.update({where:{id:j.id},data:{
+        sourceId:correctId,
+      }});
+    }
+    await tx.supplierInvoice.update({where:{id:a.bill.id},data:{
+      totalAmount:'21.00',
+    }});
+    delta(valid,await snapshot(tx),'S01','posted_source_amount_mismatch');
+    await tx.supplierInvoice.update({where:{id:a.bill.id},data:{
+      totalAmount:'20.00',
+    }});
+    await tx.supplierPayment.update({where:{id:a.payment.id},data:{
+      amount:'7.00',
+    }});
+    delta(valid,await snapshot(tx),'S01','posted_source_amount_mismatch');
+    await tx.supplierPayment.update({where:{id:a.payment.id},data:{
+      amount:'6.00',
+    }});
+    await tx.journalLine.update({where:{id:paymentJournal.debit.id},data:{
+      debit:'7.00',
+    }});
+    const drift=await snapshot(tx);
+    delta(valid,drift,'S01','posted_source_line_mismatch');
+    delta(valid,drift,'J03','header_vs_lines_mismatch');
+    await tx.journalLine.update({where:{id:paymentJournal.debit.id},data:{
+      debit:'6.00',
+    }});
+
+    await tx.journalEntry.update({where:{id:billJournal.entry.id},data:{
+      status:'DRAFT',totalDebit:'0.00',totalCredit:'0.00',
+    }});
+    delta(valid,await snapshot(tx),'S02','unposted_source_journal');
+    await tx.journalEntry.update({where:{id:billJournal.entry.id},data:{
+      status:'POSTED',totalDebit:'20.00',totalCredit:'20.00',
+    }});
+    assert.deepEqual(await snapshot(tx),valid,
+      'Every supplier mutation must be independently reversible inside transaction');
+    throw new Error(marker);
+  },{timeout:40000,maxWait:5000}),new RegExp(marker));
+  assert.deepEqual(await snapshot(prisma),baseline,
+    'Supplier diagnostic rollback must restore the full aggregate baseline');
+  assert.equal(await prisma.company.count({where:{id:tenantId}}),0);
+  console.log('CI_SYNTHETIC_SUPPLIER_LIFECYCLE valid=no_false_positives invoice=detected payment=detected source=detected ledger=detected rollback=restored');
 });

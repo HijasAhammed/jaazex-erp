@@ -718,6 +718,24 @@ separate independent review; no finance-policy gate is changed.
 Even a fully rolled-back fictional database transaction does not prove
 backup retention, isolated restore viability, business write replay,
 RTO/RPO, or an approved rollback path on the protected target.
+## Supplier lifecycle and source-ledger synthetic negatives
+
+A distinct disposable PostgreSQL fault-injection test now exercises
+two fictional suppliers, invoices, supplier payments and valid
+source-linked posted journals. It checks that all S01, S02 and J03
+anomaly counters remain unchanged on valid same-company records.
+The test then individually introduces: supplier invoice DRAFT state
+after journal posting, nonpositive supplier payment, mismatched invoice
+or payment currency, foreign/missing source IDs for *both* supplier
+document types, wrong bill or payment amount, drift in physical
+journal lines, and an unposted source-linked journal.
+
+Every anomaly must increase the expected diagnostic counter by
+exactly one, be separately restored, and leave original aggregate
+results unchanged after an intentionally aborted transaction. This
+does not test every supplier state-machine transition, evidence of
+actual supplier settlement, period posting policy or input tax credit.
+Those remain independent operational and finance-policy decisions.
 ## 4. Redacted result and independent sign-off template
 
 Capture one record per query ID (**C01-C04, Q01-Q02, A01-A02,
