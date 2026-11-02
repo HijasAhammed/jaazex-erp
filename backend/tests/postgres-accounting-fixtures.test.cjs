@@ -62,6 +62,45 @@ test('four fictional CI company scenarios preserve tax flags and tenant-scoped a
     scenarios.set(scenario.key, { company, user, config });
   }
   assert.equal(scenarios.size, 4);
+  // Read persisted fictional records back instead of trusting only creation return values.
+  const expectedScenarios = [...scenarios.entries()];
+  const persistedCompanies = await prisma.company.findMany({
+    where: { id: { in: expectedScenarios.map(([, f]) => f.company.id) } },
+    select: { id: true, country: true, currency: true },
+  });
+  const persistedUsers = await prisma.user.findMany({
+    where: { id: { in: expectedScenarios.map(([, f]) => f.user.id) } },
+    select: { id: true, companyId: true, roleId: true, status: true },
+  });
+  const persistedTax = await prisma.companyTaxConfig.findMany({
+    where: { companyId: { in: expectedScenarios.map(([, f]) => f.company.id) } },
+    select: { companyId: true, taxRegime: true, isRegistered: true, gstin: true,
+      taxRegistrationType: true, taxRegistrationStatus: true },
+  });
+  assert.equal(persistedCompanies.length, 4, 'Expected four distinct persisted companies');
+  assert.equal(persistedUsers.length, 4, 'Expected four distinct persisted users');
+  assert.equal(persistedTax.length, 4, 'Expected four tenant-owned persisted tax configs');
+  for (const [scenarioKey, f] of expectedScenarios) {
+    const descriptor = FIXTURE_SCENARIOS.find(x => x.key === scenarioKey);
+    assert(descriptor);
+    const company = persistedCompanies.find(x => x.id === f.company.id);
+    const user = persistedUsers.find(x => x.id === f.user.id);
+    const tax = persistedTax.find(x => x.companyId === f.company.id);
+    assert(company && user && tax, 'Missing persisted scenario ' + scenarioKey);
+    assert.equal(company.country, descriptor.country);
+    assert.equal(company.currency, descriptor.currency);
+    assert.equal(user.companyId, company.id, 'Persisted actor belongs to wrong tenant');
+    assert.equal(user.roleId, descriptor.restricted ? restrictedRole.id : ownerRole.id);
+    assert.equal(user.status, 'ACTIVE');
+    assert.equal(tax.taxRegime, descriptor.taxRegime);
+    assert.equal(tax.isRegistered, descriptor.registered);
+    assert.equal(Boolean(tax.gstin), descriptor.hasGstin);
+    assert.equal(tax.taxRegistrationType, descriptor.registered ? 'REGULAR' : 'UNREGISTERED');
+    assert.equal(tax.taxRegistrationStatus, descriptor.registered ? 'ACTIVE' : 'INACTIVE');
+    assert.equal(await prisma.userPermissionGrant.count({
+      where: { userId: user.id, companyId: company.id },
+    }), 0, 'CI reconciliation must not grant permissions');
+  }
   const india = scenarios.get('india-unregistered'), uae = scenarios.get('uae-vat');
   assert.equal(india.config.taxRegistrationType, 'UNREGISTERED');
   assert.equal(india.config.taxRegistrationStatus, 'INACTIVE');
