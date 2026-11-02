@@ -180,9 +180,10 @@ test('four fictional CI company scenarios preserve tax flags and tenant-scoped a
   assert.equal(postedIndia.status, 'POSTED');
   assert.equal(postedIndia.companyId, india.company.id);
   // Rejected/replayed journal operations must preserve the persisted ledger and posting audit.
+  // Fingerprint all four synthetic tenants, including negative-control companies.
   async function postedLedgerFingerprint() {
     const journals = await prisma.journalEntry.findMany({
-      where: { companyId: { in: [india.company.id, uae.company.id] } },
+      where: { companyId: { in: [...scenarios.values()].map(f => f.company.id) } },
       select: {
         id: true, companyId: true, status: true, totalDebit: true, totalCredit: true,
         lines: {
@@ -194,7 +195,7 @@ test('four fictional CI company scenarios preserve tax flags and tenant-scoped a
     });
     const postingAudits = await prisma.auditLog.findMany({
       where: {
-        companyId: { in: [india.company.id, uae.company.id] },
+        companyId: { in: [...scenarios.values()].map(f => f.company.id) },
         event: 'JOURNAL_ENTRY_POSTED',
       },
       select: { id: true, companyId: true, event: true, details: true },
