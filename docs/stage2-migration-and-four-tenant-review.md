@@ -62,6 +62,26 @@ preserve per-company INR/AED reporting without aggregate mixing; confirm
 account-hierarchy cycles are rejected; check fiscal period close, account
 mappings and deletion policies; reconcile posting audits after denied writes.
 
+## Checkpoint identity uniqueness finding (2026-11-02, source-only)
+
+The currently protected launcher validates exactly **three** fixture entries,
+country/currency consistency and UUID-shaped company/user IDs, but
+`validateCheckpoint()` does **not** require the three `companyId` values
+or the three `userId` values to be pairwise distinct. A signed checkpoint
+can therefore be structurally valid while incorrectly repeating a fixture
+identity (assuming it was signed by the expected key). A valid HMAC proves
+integrity of that packet, not its business-identity uniqueness.
+
+**Future change-control requirement:** before any separately authorized
+four-company fixture or checkpoint format, explicitly validate unique
+company/user identities, correct role/restricted/tax-registration
+configuration, fixture-to-company ownership and ledger/stock baseline
+binding. Include positive/negative signature and duplicate-identity
+tests; define a versioned checkpoint transition without treating the
+existing three-fixture format as a four-fixture format. No protected
+launcher, checkpoint, migration pin or fixture provisioning changes are
+approved or made by this finding.
+
 ## Proposed protected browser fixture matrix (not provisioned)
 
 The current protected `browser-acceptance-fixtures.cjs` loops over
