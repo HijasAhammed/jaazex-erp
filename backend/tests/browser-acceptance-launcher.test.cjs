@@ -99,6 +99,39 @@ test('checkpoint rejects inconsistent India UAE fixture country and currency', (
   }
 });
 
+// Source-only proposal: this helper is NOT wired into protected launcher.
+function proposedFixtureIdentityUniqueness(fixtures) {
+  if (!Array.isArray(fixtures) || fixtures.length !== 4) return false;
+  const companyIds = fixtures.map(f => f?.companyId);
+  const userIds = fixtures.map(f => f?.userId);
+  return companyIds.every(id => typeof id === 'string' && /^[a-f0-9-]{36}$/.test(id)) &&
+    userIds.every(id => typeof id === 'string' && /^[a-f0-9-]{36}$/.test(id)) &&
+    new Set(companyIds).size === 4 && new Set(userIds).size === 4;
+}
+
+test('proposed four-company fixture identity uniqueness contract rejects duplicate actors', () => {
+  const fixtures = Array.from({ length: 4 }, () => ({
+    companyId: crypto.randomUUID(), userId: crypto.randomUUID(),
+  }));
+  assert.equal(proposedFixtureIdentityUniqueness(fixtures), true);
+  assert.equal(proposedFixtureIdentityUniqueness(fixtures.slice(0, 3)), false);
+  assert.equal(proposedFixtureIdentityUniqueness([...fixtures.slice(0, 3), fixtures[0]]), false);
+  assert.equal(proposedFixtureIdentityUniqueness(
+    fixtures.map((f, i) => i === 3 ? { ...f, companyId: fixtures[0].companyId } : f),
+  ), false);
+  assert.equal(proposedFixtureIdentityUniqueness(
+    fixtures.map((f, i) => i === 3 ? { ...f, userId: fixtures[1].userId } : f),
+  ), false);
+  assert.equal(proposedFixtureIdentityUniqueness(
+    fixtures.map((f, i) => i === 0 ? { ...f, userId: 'invalid' } : f),
+  ), false);
+  // Existing protected launcher intentionally remains a separate 3-fixture contract.
+  assert.equal(Object.keys(launcher.MIGRATIONS).length, 13);
+  rejected(() => launcher.validateCheckpoint({
+    ...checkpoint(), fixtures,
+  }));
+});
+
 test('signed checkpoint refuses edits and wrong keys', () => {
   const key = crypto.randomBytes(32).toString('hex'), c = checkpoint();
   const envelope = launcher.signed(c, key);
