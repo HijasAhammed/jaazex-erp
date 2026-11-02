@@ -794,7 +794,7 @@ test('CI-only supplier invoice/payment lifecycle and ledger drift diagnostics ro
         companyId:company.id,supplierId:supplier.id,createdByUserId:user.id,
         supplierInvoiceNumber:'CI-VENDOR-'+label+'-'+tag,
         internalRefNumber:'CI-BILL-'+label+'-'+tag,
-        supplierInvoiceReferenceNormalized:'CI-VENDOR-'+label+'-'+tag,
+        supplierInvoiceReferenceNormalized:('CI-VENDOR-'+label+'-'+tag).toUpperCase(),
         invoiceDate:new Date('2026-10-20T00:00:00.000Z'),
         dueDate:new Date('2026-10-30T00:00:00.000Z'),
         status:'FINALIZED',currency:'INR',totalAmount:'20.00',
