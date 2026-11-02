@@ -23,7 +23,7 @@ after(async()=>{await prisma.$disconnect();});
 
 const packet=path.resolve('docs/stage2-tenant-history-readonly-preflight-review.md');
 const executable=['C01','C02','C03','C04','Q01','Q02','A01','A02',
-  'J01','J02','J03','S01','P01','M01','M02'];
+  'J01','J02','J03','S01','S02','P01','M01','M02'];
 const futureOnly='F01';
 const all=[...executable,futureOnly];
 
@@ -61,15 +61,20 @@ function extractReviewQueries(markdown){
   return sql;
 }
 
-test('source packet includes 15 read-only 18-migration queries and blocked future F01',()=>{
+test('source packet includes 16 read-only 18-migration queries and blocked future F01',()=>{
   const source=fs.readFileSync(packet,'utf8');
   const sql=extractReviewQueries(source);
-  assert.equal(sql.size,16);
+  assert.equal(sql.size,17);
   for(const id of executable)assert(sql.has(id));
   assert.match(sql.get(futureOnly),/FROM public\.quotation_lines l/);
   assert.match(sql.get(futureOnly),/FROM public\.journal_lines l/);
   assert.match(source,/UNEXPECTED_LOCAL_MIGRATION/);
   assert.match(source,/not a runnable migration|not an authorization/i);
+  const recovery=fs.readFileSync('docs/stage2-tenant-recovery-decision-review.md','utf8');
+  assert.match(recovery,/Final decision: NO-GO/);
+  assert.match(recovery,/NOT TESTED/);
+  assert.match(recovery,/Never roll back application alone/);
+  assert.match(recovery,/Emergency restore after new business writes/);
 });
 
 test('EXPLAIN ANALYZE reviewer packet on fictional 18-migration CI database only',async()=>{
@@ -134,7 +139,7 @@ test('EXPLAIN ANALYZE reviewer packet on fictional 18-migration CI database only
       if(id==='C02')assert.equal(rows.length,18);
       if(id==='C03')assert(rows.length>20);
       if(id==='C04')assert(rows.length>0);
-      if(['Q01','Q02','A01','A02','J01','J02','J03','S01','P01','M02'].includes(id)){
+      if(['Q01','Q02','A01','A02','J01','J02','J03','S01','S02','P01','M02'].includes(id)){
         assert.equal(rows.length,1,'Aggregate query shape changed: '+id);
       }
       observed.push({
@@ -153,7 +158,7 @@ test('EXPLAIN ANALYZE reviewer packet on fictional 18-migration CI database only
       console.log('CI_SYNTHETIC_PREFLIGHT_PLAN '+JSON.stringify(metric));
     }
     console.log('CI_SYNTHETIC_FUTURE_ONLY F01=SKIPPED_ABSENT_COLUMNS');
-    console.log('CI_SYNTHETIC_PREFLIGHT_SUMMARY 15 read-only SELECT plans + results PASS; no protected access; not production latency evidence.');
+    console.log('CI_SYNTHETIC_PREFLIGHT_SUMMARY 16 read-only SELECT plans + results PASS; no protected access; not production latency evidence.');
   },{timeout:90000,maxWait:5000});
 });
 
@@ -438,7 +443,7 @@ test('CI-only seeded cross-tenant and orphan anomalies trigger preflight counter
 test('CI-only converted order, account cycle and source reconciliation anomalies roll back',async()=>{
   const {randomUUID}=require('node:crypto');
   const sql=extractReviewQueries(fs.readFileSync(packet,'utf8'));
-  const queryIds=['Q01','A01','A02','J03','S01'];
+  const queryIds=['Q01','A01','A02','J03','S01','S02'];
   async function snap(client){
     const s={};
     for(const id of queryIds)s[id]=(await client.$queryRawUnsafe(sql.get(id)))[0];
@@ -486,7 +491,7 @@ test('CI-only converted order, account cycle and source reconciliation anomalies
         companyId:company.id,invoiceNumber:'EX-I-'+label+'-'+tag,
         customerId:customer.id,createdByUserId:user.id,
         dueDate:new Date('2026-10-30T00:00:00.000Z'),
-        totalAmount:'15.00',balanceAmount:'15.00',
+        status:'FINALIZED',totalAmount:'15.00',balanceAmount:'15.00',
       }});
       return {company,user,customer,order,invoice};
     }
@@ -518,12 +523,39 @@ test('CI-only converted order, account cycle and source reconciliation anomalies
     await tx.journalLine.create({data:{
       journalEntryId:journal.id,accountId:two.id,debit:'0.00',credit:'15.00',
     }});
+    const payment=await tx.customerPayment.create({data:{
+      companyId:a.company.id,paymentNumber:'EX-P-'+tag,
+      customerId:a.customer.id,salesInvoiceId:a.invoice.id,
+      createdByUserId:a.user.id,amount:'5.00',currency:'INR',
+    }});
+    const paymentJournal=await tx.journalEntry.create({data:{
+      companyId:a.company.id,entryNumber:'EX-PJ-'+tag,
+      entryDate:new Date('2026-10-20T00:00:00.000Z'),
+      createdById:a.user.id,status:'POSTED',currency:'INR',
+      description:'Fictional customer payment journal',
+      totalDebit:'5.00',totalCredit:'5.00',
+      sourceType:'CUSTOMER_PAYMENT',sourceId:payment.id,
+    }});
+    await tx.journalLine.create({data:{
+      journalEntryId:paymentJournal.id,accountId:one.id,
+      debit:'5.00',credit:'0.00',
+    }});
+    await tx.journalLine.create({data:{
+      journalEntryId:paymentJournal.id,accountId:two.id,
+      debit:'0.00',credit:'5.00',
+    }});
     const valid=await snap(tx);
     for(const [id,keys] of Object.entries({
       Q01:['foreign_converted_order','missing_converted_order'],
       A02:['accounts_reaching_cycle','depth_limit_hits'],
       S01:['incomplete_source_pair','missing_source','foreign_source',
         'posted_source_amount_mismatch','posted_source_line_mismatch'],
+      S02:['posted_unfinalized_sales_invoice',
+        'posted_unfinalized_supplier_invoice',
+        'posted_nonpositive_customer_payment',
+        'posted_nonpositive_supplier_payment',
+        'unknown_posted_source_type','unposted_source_journal',
+        'posted_source_currency_mismatch'],
       J03:['bad_header_balance','missing_lines','header_vs_lines_mismatch'],
     })){
       for(const key of keys)delta(baseline,valid,id,key,0);
@@ -550,6 +582,35 @@ test('CI-only converted order, account cycle and source reconciliation anomalies
     await tx.account.update({where:{id:one.id},data:{parentId:null}});
     const restored=await snap(tx);
     delta(valid,restored,'A02','accounts_reaching_cycle',0);
+
+
+    // Three-level cycle: no direct self-parent, exactly three accounts
+    // whose parent chain reaches a cycle, then restore the valid chain.
+    const third=await tx.account.create({data:{
+      companyId:a.company.id,code:'EX3',
+      name:'Fictional account three',type:'ASSET',parentId:two.id,
+    }});
+    await tx.account.update({where:{id:one.id},data:{parentId:third.id}});
+    const triCycle=await snap(tx);
+    delta(valid,triCycle,'A02','accounts_reaching_cycle',3);
+    delta(valid,triCycle,'A01','self_parent',0);
+    await tx.account.update({where:{id:one.id},data:{parentId:null}});
+
+    // Long but perfectly ACYCLIC path: a 34-node chain has exactly
+    // two starting paths that reach the 32-link exploration boundary
+    // with another parent pending. This is UNKNOWN, not a clean pass.
+    let previous=null;
+    for(let i=0;i<34;i++){
+      const link=await tx.account.create({data:{
+        companyId:a.company.id,code:'DEP'+String(i).padStart(2,'0'),
+        name:'Fictional depth '+i,type:'ASSET',parentId:previous,
+      }});
+      previous=link.id;
+    }
+    const deep=await snap(tx);
+    delta(valid,deep,'A02','accounts_reaching_cycle',0);
+    delta(valid,deep,'A02','depth_limit_hits',2);
+    console.log('CI_SYNTHETIC_DEEP_ACCOUNTS three_cycle=detected bounded_acyclic_depth=indeterminate');
 
     // A valid posted source points at the same-company invoice.
     // The original schema permits a foreign or missing source ID,
@@ -598,6 +659,56 @@ test('CI-only converted order, account cycle and source reconciliation anomalies
     await tx.journalLine.update({where:{id:debit.id},data:{
       debit:'15.00',
     }});
+
+
+    // Production service checks finalization before posting, but the
+    // historical tables can be modified. Diagnostic S02 must catch
+    // lifecycle regressions without changing finance posting policies.
+    await tx.salesInvoice.update({where:{id:a.invoice.id},data:{
+      status:'DRAFT',
+    }});
+    const draftSource=await snap(tx);
+    delta(valid,draftSource,'S02','posted_unfinalized_sales_invoice');
+    await tx.salesInvoice.update({where:{id:a.invoice.id},data:{
+      status:'FINALIZED',
+    }});
+
+    await tx.customerPayment.update({where:{id:payment.id},data:{
+      amount:'-5.00',
+    }});
+    const invalidPayment=await snap(tx);
+    delta(valid,invalidPayment,'S02','posted_nonpositive_customer_payment');
+    await tx.customerPayment.update({where:{id:payment.id},data:{
+      amount:'5.00',
+    }});
+
+    await tx.salesInvoice.update({where:{id:a.invoice.id},data:{
+      currency:'AED',
+    }});
+    const currencyDrift=await snap(tx);
+    delta(valid,currencyDrift,'S02','posted_source_currency_mismatch');
+    await tx.salesInvoice.update({where:{id:a.invoice.id},data:{
+      currency:'INR',
+    }});
+
+    await tx.journalEntry.update({where:{id:journal.id},data:{
+      sourceType:'CI_UNKNOWN_SOURCE',
+    }});
+    const unknownSource=await snap(tx);
+    delta(valid,unknownSource,'S02','unknown_posted_source_type');
+    await tx.journalEntry.update({where:{id:journal.id},data:{
+      sourceType:'SALES_INVOICE',
+    }});
+
+    await tx.journalEntry.update({where:{id:journal.id},data:{
+      status:'DRAFT',totalDebit:'0.00',totalCredit:'0.00',
+    }});
+    const unposted=await snap(tx);
+    delta(valid,unposted,'S02','unposted_source_journal');
+    await tx.journalEntry.update({where:{id:journal.id},data:{
+      status:'POSTED',totalDebit:'15.00',totalCredit:'15.00',
+    }});
+    console.log('CI_SYNTHETIC_SOURCE_LIFECYCLE invalid_invoice=detected invalid_payment=detected unknown_type=detected currency=detected unposted=detected');
 
     // Only the review-only fault injection may drop the actual FK.
     // Rollback of this same transaction restores that DDL.

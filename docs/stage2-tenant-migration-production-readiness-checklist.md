@@ -70,6 +70,8 @@ evidence for a protected or hosted environment.
 
 **Historical-data query review packet (UNRUN on any protected or hosted target):** [source-derived PostgreSQL SELECT examples, migration applicability matrix and redacted evidence template](stage2-tenant-history-readonly-preflight-review.md). No protected database was contacted; the examples require separate review and explicit target-scoped read authorization.
 
+**Abort/restore decision review (NO-GO):** [staged failure matrix, isolated restore requirements and new-write reconciliation](stage2-tenant-recovery-decision-review.md). Backup, restore, cutover and recovery were NOT performed or approved.
+
 ## Pre-execution evidence packet — assemble only after scope authorization
 
 ### A. Immutable target and source inventory

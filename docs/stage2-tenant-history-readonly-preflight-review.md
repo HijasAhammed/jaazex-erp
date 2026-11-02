@@ -409,6 +409,98 @@ SELECT count(*) FILTER (
 FROM resolved;
 ~~~
 
+
+### S02 — source-document lifecycle and currency review
+
+*Requires migration 18 for all four source types.* A POSTED
+sales/supplier invoice journal should refer to a finalized, partially paid
+or paid source. Payment source amounts should be positive and the source
+currency should match the journal. Non-posted source-linked journals and
+unknown source types need separate examination. Missing or foreign
+source references are covered by S01.
+
+These are diagnostic review signals, not finance-policy authorization.
+A source can change state after posting; historical audit and the
+approved business process must determine whether an anomaly is genuine.
+Expense posting remains blocked.
+
+~~~sql
+WITH states AS (
+  SELECT j.status AS journal_status,
+         j."sourceType" AS source_type, j."sourceId" AS source_id,
+         j.currency AS journal_currency,
+         si.status AS sales_status, si.currency AS sales_currency,
+         bi.status AS supplier_status, bi.currency AS supplier_currency,
+         cp.amount AS customer_payment_amount,
+         cp.currency AS customer_payment_currency,
+         bp.amount AS supplier_payment_amount,
+         bp.currency AS supplier_payment_currency
+  FROM public.journal_entries j
+  LEFT JOIN public.sales_invoices si
+    ON j."sourceType" = 'SALES_INVOICE' AND si.id = j."sourceId"
+  LEFT JOIN public.customer_payments cp
+    ON j."sourceType" = 'CUSTOMER_PAYMENT' AND cp.id = j."sourceId"
+  LEFT JOIN public."SupplierInvoice" bi
+    ON j."sourceType" = 'SUPPLIER_INVOICE' AND bi.id = j."sourceId"
+  LEFT JOIN public."SupplierPayment" bp
+    ON j."sourceType" = 'SUPPLIER_PAYMENT' AND bp.id = j."sourceId"
+)
+SELECT count(*) FILTER (
+         WHERE journal_status = 'POSTED'
+           AND source_type = 'SALES_INVOICE'
+           AND sales_status IS NOT NULL
+           AND sales_status NOT IN ('FINALIZED','PARTIALLY_PAID','PAID')
+       ) AS posted_unfinalized_sales_invoice,
+       count(*) FILTER (
+         WHERE journal_status = 'POSTED'
+           AND source_type = 'SUPPLIER_INVOICE'
+           AND supplier_status IS NOT NULL
+           AND supplier_status NOT IN ('FINALIZED','PARTIALLY_PAID','PAID')
+       ) AS posted_unfinalized_supplier_invoice,
+       count(*) FILTER (
+         WHERE journal_status = 'POSTED'
+           AND source_type = 'CUSTOMER_PAYMENT'
+           AND customer_payment_amount <= 0
+       ) AS posted_nonpositive_customer_payment,
+       count(*) FILTER (
+         WHERE journal_status = 'POSTED'
+           AND source_type = 'SUPPLIER_PAYMENT'
+           AND supplier_payment_amount <= 0
+       ) AS posted_nonpositive_supplier_payment,
+       count(*) FILTER (
+         WHERE journal_status = 'POSTED'
+           AND source_type IS NOT NULL
+           AND source_type NOT IN (
+             'MANUAL','SALES_INVOICE','CUSTOMER_PAYMENT',
+             'SUPPLIER_INVOICE','SUPPLIER_PAYMENT'
+           )
+       ) AS unknown_posted_source_type,
+       count(*) FILTER (
+         WHERE journal_status <> 'POSTED'
+           AND source_type IN (
+             'SALES_INVOICE','CUSTOMER_PAYMENT',
+             'SUPPLIER_INVOICE','SUPPLIER_PAYMENT'
+           )
+           AND source_id IS NOT NULL
+       ) AS unposted_source_journal,
+       count(*) FILTER (
+         WHERE journal_status = 'POSTED'
+           AND CASE source_type
+             WHEN 'SALES_INVOICE' THEN sales_currency
+             WHEN 'CUSTOMER_PAYMENT' THEN customer_payment_currency
+             WHEN 'SUPPLIER_INVOICE' THEN supplier_currency
+             WHEN 'SUPPLIER_PAYMENT' THEN supplier_payment_currency
+           END IS NOT NULL
+           AND CASE source_type
+             WHEN 'SALES_INVOICE' THEN sales_currency
+             WHEN 'CUSTOMER_PAYMENT' THEN customer_payment_currency
+             WHEN 'SUPPLIER_INVOICE' THEN supplier_currency
+             WHEN 'SUPPLIER_PAYMENT' THEN supplier_payment_currency
+           END <> journal_currency
+       ) AS posted_source_currency_mismatch
+FROM states;
+~~~
+
 ### P01 — period closer identity
 
 *Requires migration 17.* `closedById` is optional.
@@ -540,7 +632,7 @@ A guarded acceptance test at
 **these exact SQL templates** from the Markdown packet and, after
 synthetic fixtures plus exactly 18 checked-in migrations, runs
 \`EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON)\` and SELECT results for
-C01–C04, Q01–Q02, A01–A02, J01–J03, S01, P01, M01–M02. The test runs
+C01–C04, Q01–Q02, A01–A02, J01–J03, S01–S02, P01, M01–M02. The test runs
 *before* proposed CI-only composite constraints/child company columns.
 It rejects unexpected migration states, changed SQL IDs, missing
 required tables, writable/multi-statement query text and results with
@@ -607,10 +699,29 @@ conservative indeterminate result, not a pass. `S01` is a selective
 source-reconciliation diagnostic, **not** authorization to post
 supplier tax credits or expenses; it does not prove complete source
 workflow validity. All protected database preflights remain UNRUN.
+## Long account paths, source lifecycle and recovery limitations
+
+A further disposable-CI regression exercises a **34-account valid chain**.
+Because A02 is intentionally bounded at 32 links, the test must
+produce a positive `depth_limit_hits` (indeterminate), not a false
+all-clear. A three-account cycle is also injected and must be detected.
+
+**S02** checks posted source invoice status, positive payment amounts,
+unknown source types, incomplete lifecycle transitions and currency
+drift. Synthetic invoice/payment/unknown source mutations must each
+increase the correct diagnostic count without false positives.
+Supplier lifecycle faults and historical tax treatment remain for
+separate independent review; no finance-policy gate is changed.
+
+**Recovery is separately gated:** see the
+[NO-GO abort/restore decision matrix](stage2-tenant-recovery-decision-review.md).
+Even a fully rolled-back fictional database transaction does not prove
+backup retention, isolated restore viability, business write replay,
+RTO/RPO, or an approved rollback path on the protected target.
 ## 4. Redacted result and independent sign-off template
 
 Capture one record per query ID (**C01-C04, Q01-Q02, A01-A02,
-J01-J03, S01, P01, M01-M02, F01**) without raw customer, user, supplier,
+J01-J03, S01-S02, P01, M01-M02, F01**) without raw customer, user, supplier,
 account or finance identifiers in GitHub.
 
 | Field | Value |
