@@ -79,6 +79,26 @@ test('future four-fixture checkpoints cannot silently reuse signed three-fixture
     launcher.signed({ ...old, migrations: extraMigration }, key), key));
 });
 
+test('checkpoint rejects inconsistent India UAE fixture country and currency', () => {
+  const base = checkpoint();
+  const key = crypto.randomBytes(32).toString('hex');
+  for (const [index, changes] of [
+    [0, { country: 'INDIA', currency: 'AED' }],
+    [1, { country: 'UAE', currency: 'INR' }],
+    [2, { country: 'UNKNOWN', currency: 'INR' }],
+    [0, { companyId: 'not-a-uuid' }],
+    [1, { userId: 'not-a-uuid' }],
+  ]) {
+    const changed = {
+      ...base,
+      fixtures: base.fixtures.map((fixture, i) =>
+        i === index ? { ...fixture, ...changes } : fixture),
+    };
+    rejected(() => launcher.validateCheckpoint(changed));
+    rejected(() => launcher.verifySigned(launcher.signed(changed, key), key));
+  }
+});
+
 test('signed checkpoint refuses edits and wrong keys', () => {
   const key = crypto.randomBytes(32).toString('hex'), c = checkpoint();
   const envelope = launcher.signed(c, key);
