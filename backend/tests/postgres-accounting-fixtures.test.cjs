@@ -179,6 +179,30 @@ test('four fictional CI company scenarios preserve tax flags and tenant-scoped a
     india.company.id, india.user.id, inputIndia);
   assert.equal(postedIndia.status, 'POSTED');
   assert.equal(postedIndia.companyId, india.company.id);
+  // Rejected/replayed journal operations must preserve the persisted ledger and posting audit.
+  async function postedLedgerFingerprint() {
+    const journals = await prisma.journalEntry.findMany({
+      where: { companyId: { in: [india.company.id, uae.company.id] } },
+      select: { id: true, companyId: true, status: true, totalDebit: true, totalCredit: true },
+      orderBy: { id: 'asc' },
+    });
+    const postingAudits = await prisma.auditLog.findMany({
+      where: {
+        companyId: { in: [india.company.id, uae.company.id] },
+        event: 'JOURNAL_ENTRY_POSTED',
+      },
+      select: { id: true, companyId: true, event: true, details: true },
+      orderBy: { id: 'asc' },
+    });
+    return JSON.stringify({
+      journals: journals.map(j => ({
+        id: j.id, companyId: j.companyId, status: j.status,
+        totalDebit: j.totalDebit.toFixed(2), totalCredit: j.totalCredit.toFixed(2),
+      })),
+      postingAudits,
+    });
+  }
+  const beforeRefusals = await postedLedgerFingerprint();
   const repeated = await AccountingService.createJournalEntry(
     india.company.id, india.user.id, inputIndia);
   assert.equal(repeated.id, postedIndia.id);
@@ -198,6 +222,8 @@ test('four fictional CI company scenarios preserve tax flags and tenant-scoped a
     }),
     error => error.code === 'CROSS_COMPANY_OR_INVALID_ACCOUNT',
   );
+  assert.equal(await postedLedgerFingerprint(), beforeRefusals,
+    'Replay, conflicting request, and cross-company account denial must not change journals or posting audits');
 
   // Closing one tenant's period may not prevent another tenant's posting.
   await AccountingService.closeAccountingPeriod(india.company.id, india.user.id, indiaPeriod.id);
