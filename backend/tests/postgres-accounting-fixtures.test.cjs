@@ -183,7 +183,13 @@ test('four fictional CI company scenarios preserve tax flags and tenant-scoped a
   async function postedLedgerFingerprint() {
     const journals = await prisma.journalEntry.findMany({
       where: { companyId: { in: [india.company.id, uae.company.id] } },
-      select: { id: true, companyId: true, status: true, totalDebit: true, totalCredit: true },
+      select: {
+        id: true, companyId: true, status: true, totalDebit: true, totalCredit: true,
+        lines: {
+          select: { id: true, accountId: true, debit: true, credit: true },
+          orderBy: { id: 'asc' },
+        },
+      },
       orderBy: { id: 'asc' },
     });
     const postingAudits = await prisma.auditLog.findMany({
@@ -198,6 +204,10 @@ test('four fictional CI company scenarios preserve tax flags and tenant-scoped a
       journals: journals.map(j => ({
         id: j.id, companyId: j.companyId, status: j.status,
         totalDebit: j.totalDebit.toFixed(2), totalCredit: j.totalCredit.toFixed(2),
+        lines: j.lines.map(line => ({
+          id: line.id, accountId: line.accountId,
+          debit: line.debit.toFixed(2), credit: line.credit.toFixed(2),
+        })),
       })),
       postingAudits,
     });
