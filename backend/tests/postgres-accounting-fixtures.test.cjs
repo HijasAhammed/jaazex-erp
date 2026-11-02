@@ -235,6 +235,11 @@ test('four fictional CI company scenarios preserve tax flags and tenant-scoped a
       entry(indiaAcc, '1.00', 'CLOSED')),
     error => error.code === 'ACCOUNTING_PERIOD_CLOSED',
   );
+  assert.equal(await postedLedgerFingerprint(), beforeRefusals,
+    'Closed-period refusal must preserve journal and posting audit records');
+  assert.equal(await prisma.journalEntry.count({ where: { companyId: india.company.id } }), 1,
+    'India closed-period rejection must not create another journal');
+
   const postedUae = await AccountingService.createJournalEntry(
     uae.company.id, uae.user.id, entry(uaeAcc, '12.00', 'AE'));
   assert.equal(postedUae.status, 'POSTED');
