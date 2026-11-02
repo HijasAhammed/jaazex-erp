@@ -185,6 +185,38 @@ The protected launcher still pins 13 migrations and three fixtures. No
 approval to repin, create four protected fixtures, connect to a protected
 database, execute browser acceptance, or deploy is implied.
 
+## Source-to-acceptance coverage reconciliation (2026-11-02)
+
+The following reconciles current **synthetic CI evidence** with the missing
+**protected real-browser** proof. It is a review of source and existing tests;
+no browser session, protected credential, tenant grant or database was used.
+
+| Scenario / control | Current isolated evidence | Still missing for protected acceptance |
+| --- | --- | --- |
+| India registered GST and UAE VAT | `postgres-accounting-fixtures.test.cjs` persists and reads four synthetic companies, users, tax configs and role IDs; `browser-ledger-contract.cjs` lists GST/INR and VAT/AED scenarios. | Browser login, displayed tax identity, actual rendered invoice/PDF totals, persisted report and audit correlation per tenant. |
+| India restricted employee | Disposable fixture checks role assignment and zero permission grants; `http-auth-tenant.test.cjs` checks live authenticated permission and disabled-module refusals for synthetic HTTP users. | The *same* restricted browser actor must be denied each sensitive route and UI action; verify no corresponding journal, inventory, invoice or audit drift after refusal. |
+| India unregistered seller | Authenticated synthetic HTTP tax preview and draft invoice assert `NONE`/`UNREGISTERED`, seller GSTIN null, total tax zero and INR 200; persisted DRAFT invoice is read back. | A separately created fourth browser tenant, fresh session, tax UI/PDF/report consistency, approved non-stock or sufficient-stock baseline and verified user entitlement; no statutory eligibility claim. |
+| Accounting source and ownership | Synthetic PostgreSQL four-company run verifies tenant account mappings, accounting periods, INR/AED journal totals, replay, cross-tenant account refusal and posting audit. | Match signed fixture IDs to observed company/user/grant/subscription, account ownership, source-document rows, stock, journals and audits from the *same* protected session/snapshot. |
+| Sessions and modules | `http-auth-tenant.test.cjs` checks permission deletion, module disablement, suspended accounts, mismatched signed company claims and refresh-token replay in disposable API tests. | Real browser multi-profile login/refresh/logout/revocation, UI navigation, PDF/download behavior, and denial of cross-tenant URLs and selectors. |
+
+**Critical distinction:** `postgres-accounting-fixtures.test.cjs` uses
+fictional user role IDs and deliberately grants zero permissions; it is
+not evidence that a proposed company admin can complete a role-gated
+browser workflow. Conversely, `http-auth-tenant.test.cjs` provisions
+specific synthetic HTTP permissions/modules for two distinct tenants,
+not the four proposed protected browser identities. Evidence from those
+different test populations cannot be silently joined into one successful
+four-company acceptance result.
+
+**Next required evidence package (planning only):** define four unique,
+scope-bound identities and an observed-per-scenario matrix of role and
+grant IDs, active subscription/modules, tax configuration, allowed/denied
+API actions, invoice/PDF/UI snapshots, ledger/source/audit reconciliation,
+stock baseline and session lifecycle. Bind every record to an immutable
+source SHA, schema/migration fingerprint and collection timestamp; redact
+secrets and require independent signoff. Keep expense-to-GL and supplier
+input-tax posting explicitly blocked until finance policy approval.
+
 ## Readiness / authorization decision
 
 **SCHEMA RELATION REVIEW: OPEN. FOURTH PROTECTED FIXTURE: NOT CREATED.
