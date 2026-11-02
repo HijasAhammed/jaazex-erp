@@ -132,6 +132,50 @@ test('proposed four-company fixture identity uniqueness contract rejects duplica
   }));
 });
 
+
+// Planning-only contract, not imported by or connected to protected prepare/verify.
+function proposedFourScenarioBindings(records) {
+  const { FIXTURE_SCENARIOS } = require('../scripts/browser-ledger-contract.cjs');
+  if (!proposedFixtureIdentityUniqueness(records)) return false;
+  return records.every((r, index) => {
+    const expected = FIXTURE_SCENARIOS[index];
+    return expected && r.key === expected.key &&
+      r.country === expected.country && r.currency === expected.currency &&
+      r.taxRegime === expected.taxRegime &&
+      r.registered === expected.registered &&
+      r.restricted === expected.restricted &&
+      r.hasGstin === expected.hasGstin &&
+      r.role === (expected.restricted ? 'EMPLOYEE' : 'COMPANY_ADMIN') &&
+      r.ledgerCompanyId === r.companyId &&
+      r.ledgerCurrency === r.currency;
+  });
+}
+
+test('proposed four-company scenario bindings reject tax role and baseline drift', () => {
+  const { FIXTURE_SCENARIOS } = require('../scripts/browser-ledger-contract.cjs');
+  assert.equal(FIXTURE_SCENARIOS.length, 4);
+  const records = FIXTURE_SCENARIOS.map(scenario => {
+    const companyId = crypto.randomUUID();
+    return { ...scenario, companyId, userId: crypto.randomUUID(),
+      role: scenario.restricted ? 'EMPLOYEE' : 'COMPANY_ADMIN',
+      ledgerCompanyId: companyId, ledgerCurrency: scenario.currency };
+  });
+  assert.equal(proposedFourScenarioBindings(records), true);
+  const modified = (index, changes) => records.map((r, i) =>
+    i === index ? { ...r, ...changes } : r);
+  assert.equal(proposedFourScenarioBindings(modified(3, { registered: true })), false);
+  assert.equal(proposedFourScenarioBindings(modified(3, { hasGstin: true })), false);
+  assert.equal(proposedFourScenarioBindings(modified(2, { restricted: false })), false);
+  assert.equal(proposedFourScenarioBindings(modified(2, { role: 'COMPANY_ADMIN' })), false);
+  assert.equal(proposedFourScenarioBindings(modified(1, { taxRegime: 'GST' })), false);
+  assert.equal(proposedFourScenarioBindings(modified(1, { ledgerCurrency: 'INR' })), false);
+  assert.equal(proposedFourScenarioBindings(modified(0, { ledgerCompanyId: records[1].companyId })), false);
+  assert.equal(proposedFourScenarioBindings([records[1], records[0], records[2], records[3]]), false);
+  assert.equal(proposedFourScenarioBindings(modified(3, { userId: records[0].userId })), false);
+  // This planning contract never changes the protected three-fixture launcher.
+  rejected(() => launcher.validateCheckpoint({ ...checkpoint(), fixtures: records }));
+});
+
 test('signed checkpoint refuses edits and wrong keys', () => {
   const key = crypto.randomBytes(32).toString('hex'), c = checkpoint();
   const envelope = launcher.signed(c, key);
