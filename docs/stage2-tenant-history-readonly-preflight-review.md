@@ -219,6 +219,39 @@ FROM public.accounts a
 LEFT JOIN public.accounts p ON p.id = a."parentId";
 ~~~
 
+
+### A02 — account ancestry cycles and depth-limit review
+
+*Requires migration 16.* A self-parent or two-account/deeper cycle can
+survive simple ownership FKs; this bounded traversal reports all starting
+accounts whose parent chain reaches a cycle. **Depth-limited records
+are UNKNOWN**, not proof of an acyclic hierarchy. For live-sized data,
+a separately approved DBA must assess the recursive plan and limits.
+
+~~~sql
+WITH RECURSIVE ancestry AS (
+  SELECT a.id AS start_id, a.id AS node_id,
+         a."parentId" AS next_parent,
+         ARRAY[a.id] AS path,
+         false AS has_cycle, 1 AS depth
+  FROM public.accounts a
+  UNION ALL
+  SELECT w.start_id, p.id, p."parentId",
+         w.path || p.id,
+         p.id = ANY(w.path), w.depth + 1
+  FROM ancestry w
+  JOIN public.accounts p ON p.id = w.next_parent
+  WHERE NOT w.has_cycle AND w.depth < 32
+)
+SELECT count(DISTINCT start_id) FILTER (
+         WHERE has_cycle
+       ) AS accounts_reaching_cycle,
+       count(DISTINCT start_id) FILTER (
+         WHERE depth = 32 AND next_parent IS NOT NULL AND NOT has_cycle
+       ) AS depth_limit_hits
+FROM ancestry;
+~~~
+
 ### J01 — journal creator/poster ownership
 
 *Requires migration 16.* Nullable `postedById` must not be treated as
@@ -291,6 +324,89 @@ SELECT count(*) AS posted_count,
 FROM public.journal_entries j
 LEFT JOIN summed s ON s."journalEntryId" = j.id
 WHERE j.status = 'POSTED';
+~~~
+
+
+### S01 — posted source-ledger reconciliation and source ownership
+
+*Requires migration 18 to cover all four document types.* A source
+reference must resolve to the matching source table and company.
+Posted source journals should reconcile their header to the summed
+journal lines and to the source-document amount; a missing source,
+foreign company, mismatched amount or incomplete source key is flagged.
+This diagnostic **does not** check document state-machine eligibility,
+historical settlement/payment allocation, tax eligibility or the
+completeness of every business posting.
+
+~~~sql
+WITH ledger AS (
+  SELECT j.id, j."companyId", j."sourceType", j."sourceId",
+         j.status, j."totalDebit", j."totalCredit",
+         count(l.id) AS line_count,
+         coalesce(sum(l.debit),0) AS line_debit,
+         coalesce(sum(l.credit),0) AS line_credit
+  FROM public.journal_entries j
+  LEFT JOIN public.journal_lines l ON l."journalEntryId" = j.id
+  GROUP BY j.id
+), resolved AS (
+  SELECT j.*,
+         CASE j."sourceType"
+           WHEN 'SALES_INVOICE' THEN si.id
+           WHEN 'CUSTOMER_PAYMENT' THEN cp.id
+           WHEN 'SUPPLIER_INVOICE' THEN bi.id
+           WHEN 'SUPPLIER_PAYMENT' THEN bp.id
+         END AS document_id,
+         CASE j."sourceType"
+           WHEN 'SALES_INVOICE' THEN si."companyId"
+           WHEN 'CUSTOMER_PAYMENT' THEN cp."companyId"
+           WHEN 'SUPPLIER_INVOICE' THEN bi."companyId"
+           WHEN 'SUPPLIER_PAYMENT' THEN bp."companyId"
+         END AS document_company_id,
+         CASE j."sourceType"
+           WHEN 'SALES_INVOICE' THEN si."totalAmount"
+           WHEN 'CUSTOMER_PAYMENT' THEN cp.amount
+           WHEN 'SUPPLIER_INVOICE' THEN bi."totalAmount"
+           WHEN 'SUPPLIER_PAYMENT' THEN bp.amount
+         END AS source_amount
+  FROM ledger j
+  LEFT JOIN public.sales_invoices si
+    ON j."sourceType" = 'SALES_INVOICE' AND si.id = j."sourceId"
+  LEFT JOIN public.customer_payments cp
+    ON j."sourceType" = 'CUSTOMER_PAYMENT' AND cp.id = j."sourceId"
+  LEFT JOIN public.supplier_invoices bi
+    ON j."sourceType" = 'SUPPLIER_INVOICE' AND bi.id = j."sourceId"
+  LEFT JOIN public.supplier_payments bp
+    ON j."sourceType" = 'SUPPLIER_PAYMENT' AND bp.id = j."sourceId"
+)
+SELECT count(*) FILTER (
+         WHERE ("sourceType" IS NULL) <> ("sourceId" IS NULL)
+       ) AS incomplete_source_pair,
+       count(*) FILTER (
+         WHERE "sourceType" IN (
+           'SALES_INVOICE','CUSTOMER_PAYMENT',
+           'SUPPLIER_INVOICE','SUPPLIER_PAYMENT'
+         ) AND "sourceId" IS NOT NULL AND document_id IS NULL
+       ) AS missing_source,
+       count(*) FILTER (
+         WHERE document_id IS NOT NULL
+           AND document_company_id <> "companyId"
+       ) AS foreign_source,
+       count(*) FILTER (
+         WHERE status = 'POSTED' AND document_id IS NOT NULL
+           AND ("totalDebit" <> source_amount
+             OR "totalCredit" <> source_amount)
+       ) AS posted_source_amount_mismatch,
+       count(*) FILTER (
+         WHERE status = 'POSTED' AND "sourceType" IN (
+           'SALES_INVOICE','CUSTOMER_PAYMENT',
+           'SUPPLIER_INVOICE','SUPPLIER_PAYMENT'
+         ) AND "sourceId" IS NOT NULL
+           AND (line_count < 2
+             OR "totalDebit" <> line_debit
+             OR "totalCredit" <> line_credit
+             OR line_debit <> line_credit)
+       ) AS posted_source_line_mismatch
+FROM resolved;
 ~~~
 
 ### P01 — period closer identity
@@ -424,7 +540,7 @@ A guarded acceptance test at
 **these exact SQL templates** from the Markdown packet and, after
 synthetic fixtures plus exactly 18 checked-in migrations, runs
 \`EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON)\` and SELECT results for
-C01–C04, Q01–Q02, A01, J01–J03, P01, M01–M02. The test runs
+C01–C04, Q01–Q02, A01–A02, J01–J03, S01, P01, M01–M02. The test runs
 *before* proposed CI-only composite constraints/child company columns.
 It rejects unexpected migration states, changed SQL IDs, missing
 required tables, writable/multi-statement query text and results with
@@ -469,10 +585,32 @@ historical coverage, field completeness, query performance at scale,
 concurrency, production permissions or safe use against the protected
 13-migration stage. Both the protected historical scans and F01
 remain unrun and NO-GO.
+## Converted-order, hierarchy-cycle and source-ledger CI negative cases
+
+A follow-up synthetic CI check creates two fictional companies, an
+ordinary same-company converted sales order, a valid account parent
+chain, and a posted source-linked journal with two balanced lines.
+Neither `Q01`, `A02` nor `S01` should emit a false-positive counter.
+
+The same **uncommitted** transaction then creates a cross-tenant
+converted-order link, a two-account ancestry cycle, and source journal
+faults (foreign/missing source, incomplete source key, source amount
+and journal-line amount drift). Every expected diagnostic counter
+must rise by exactly its synthetic delta. A missing converted-order
+test temporarily drops only the old single-column FK *inside* this
+transaction, then aborts. The FK and all fictional records must be
+restored/discarded on rollback and original source query results
+must be identical afterward.
+
+`A02` bounds traversals to 32 links. `depth_limit_hits` is a
+conservative indeterminate result, not a pass. `S01` is a selective
+source-reconciliation diagnostic, **not** authorization to post
+supplier tax credits or expenses; it does not prove complete source
+workflow validity. All protected database preflights remain UNRUN.
 ## 4. Redacted result and independent sign-off template
 
-Capture one record per query ID (**C01-C04, Q01-Q02, A01,
-J01-J03, P01, M01-M02, F01**) without raw customer, user, supplier,
+Capture one record per query ID (**C01-C04, Q01-Q02, A01-A02,
+J01-J03, S01, P01, M01-M02, F01**) without raw customer, user, supplier,
 account or finance identifiers in GitHub.
 
 | Field | Value |

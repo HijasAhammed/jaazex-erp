@@ -22,8 +22,8 @@ const {prisma}=require('../dist/config/database');
 after(async()=>{await prisma.$disconnect();});
 
 const packet=path.resolve('docs/stage2-tenant-history-readonly-preflight-review.md');
-const executable=['C01','C02','C03','C04','Q01','Q02','A01',
-  'J01','J02','J03','P01','M01','M02'];
+const executable=['C01','C02','C03','C04','Q01','Q02','A01','A02',
+  'J01','J02','J03','S01','P01','M01','M02'];
 const futureOnly='F01';
 const all=[...executable,futureOnly];
 
@@ -61,10 +61,10 @@ function extractReviewQueries(markdown){
   return sql;
 }
 
-test('source packet includes 13 read-only 18-migration queries and blocked future F01',()=>{
+test('source packet includes 15 read-only 18-migration queries and blocked future F01',()=>{
   const source=fs.readFileSync(packet,'utf8');
   const sql=extractReviewQueries(source);
-  assert.equal(sql.size,14);
+  assert.equal(sql.size,16);
   for(const id of executable)assert(sql.has(id));
   assert.match(sql.get(futureOnly),/FROM public\.quotation_lines l/);
   assert.match(sql.get(futureOnly),/FROM public\.journal_lines l/);
@@ -134,7 +134,7 @@ test('EXPLAIN ANALYZE reviewer packet on fictional 18-migration CI database only
       if(id==='C02')assert.equal(rows.length,18);
       if(id==='C03')assert(rows.length>20);
       if(id==='C04')assert(rows.length>0);
-      if(['Q01','Q02','A01','J01','J02','J03','P01','M02'].includes(id)){
+      if(['Q01','Q02','A01','A02','J01','J02','J03','S01','P01','M02'].includes(id)){
         assert.equal(rows.length,1,'Aggregate query shape changed: '+id);
       }
       observed.push({
@@ -153,7 +153,7 @@ test('EXPLAIN ANALYZE reviewer packet on fictional 18-migration CI database only
       console.log('CI_SYNTHETIC_PREFLIGHT_PLAN '+JSON.stringify(metric));
     }
     console.log('CI_SYNTHETIC_FUTURE_ONLY F01=SKIPPED_ABSENT_COLUMNS');
-    console.log('CI_SYNTHETIC_PREFLIGHT_SUMMARY 13 read-only SELECT plans + results PASS; no protected access; not production latency evidence.');
+    console.log('CI_SYNTHETIC_PREFLIGHT_SUMMARY 15 read-only SELECT plans + results PASS; no protected access; not production latency evidence.');
   },{timeout:90000,maxWait:5000});
 });
 
@@ -432,4 +432,199 @@ test('CI-only seeded cross-tenant and orphan anomalies trigger preflight counter
     "'expense_category_account_mappings_expenseAccountId_fkey') AND contype='f'");
   assert.equal(fks[0].n,11,'All eleven original FKs must be restored after rollback');
   console.log('CI_SYNTHETIC_PREFLIGHT_FAULTS valid=no_false_positives foreign=detected orphan=detected rollback=restored F01=not_executed');
+});
+
+
+test('CI-only converted order, account cycle and source reconciliation anomalies roll back',async()=>{
+  const {randomUUID}=require('node:crypto');
+  const sql=extractReviewQueries(fs.readFileSync(packet,'utf8'));
+  const queryIds=['Q01','A01','A02','J03','S01'];
+  async function snap(client){
+    const s={};
+    for(const id of queryIds)s[id]=(await client.$queryRawUnsafe(sql.get(id)))[0];
+    return s;
+  }
+  const count=(s,id,key)=>Number(s[id][key]);
+  function delta(before,after,id,key,n=1){
+    assert.equal(count(after,id,key),count(before,id,key)+n,
+      id+'.'+key+' must change by exactly '+n);
+  }
+  const baseline=await snap(prisma);
+  const tag=randomUUID().replaceAll('-','');
+  let companyId;
+  const aborted='CI_STAGE2_CONVERTED_CYCLE_SOURCE_ABORT';
+  await assert.rejects(()=>prisma.$transaction(async tx=>{
+    await tx.$executeRawUnsafe("SET LOCAL lock_timeout = '500ms'");
+    await tx.$executeRawUnsafe("SET LOCAL statement_timeout = '4000ms'");
+    const history=await tx.$queryRawUnsafe(
+      'SELECT count(*)::integer AS n FROM public."_prisma_migrations" '+
+      'WHERE "finished_at" IS NOT NULL AND "rolled_back_at" IS NULL');
+    assert.equal(history[0].n,18);
+    const role=await tx.role.create({data:{
+      name:'CI_MORE_PREFLIGHT_'+tag,isSystem:false,
+    }});
+    async function tenant(label){
+      const company=await tx.company.create({data:{
+        companyCode:'CI-PRE-EXT-'+label+'-'+tag,
+        name:'Fictional linked source '+label,
+        country:'INDIA',currency:'INR',
+      }});
+      const user=await tx.user.create({data:{
+        companyId:company.id,roleId:role.id,
+        email:'ci-ext-'+label+'-'+tag+'@ci.invalid',
+        fullName:'Fictional ledger author',passwordHash:'CI_NON_LOGIN_FIXTURE',
+      }});
+      const customer=await tx.customer.create({data:{
+        companyId:company.id,customerCode:'EX-'+label+'-'+tag,
+        name:'Fictional ledger customer',
+      }});
+      const order=await tx.salesOrder.create({data:{
+        companyId:company.id,orderNumber:'EX-SO-'+label+'-'+tag,
+        customerId:customer.id,createdByUserId:user.id,
+      }});
+      const invoice=await tx.salesInvoice.create({data:{
+        companyId:company.id,invoiceNumber:'EX-I-'+label+'-'+tag,
+        customerId:customer.id,createdByUserId:user.id,
+        dueDate:new Date('2026-10-30T00:00:00.000Z'),
+        totalAmount:'15.00',balanceAmount:'15.00',
+      }});
+      return {company,user,customer,order,invoice};
+    }
+    const a=await tenant('A'),b=await tenant('B');
+    companyId=a.company.id;
+    const quote=await tx.quotation.create({data:{
+      companyId:a.company.id,quotationNumber:'EX-Q-'+tag,
+      customerId:a.customer.id,createdByUserId:a.user.id,
+      convertedSalesOrderId:a.order.id,status:'CONVERTED',
+    }});
+    const one=await tx.account.create({data:{
+      companyId:a.company.id,code:'EX1',name:'Fictional account one',type:'ASSET',
+    }});
+    const two=await tx.account.create({data:{
+      companyId:a.company.id,code:'EX2',name:'Fictional account two',type:'ASSET',
+      parentId:one.id,
+    }});
+    const journal=await tx.journalEntry.create({data:{
+      companyId:a.company.id,entryNumber:'EX-J-'+tag,
+      entryDate:new Date('2026-10-20T00:00:00.000Z'),
+      createdById:a.user.id,status:'POSTED',currency:'INR',
+      description:'Fictional posted invoice source',
+      totalDebit:'15.00',totalCredit:'15.00',
+      sourceType:'SALES_INVOICE',sourceId:a.invoice.id,
+    }});
+    const debit=await tx.journalLine.create({data:{
+      journalEntryId:journal.id,accountId:one.id,debit:'15.00',credit:'0.00',
+    }});
+    await tx.journalLine.create({data:{
+      journalEntryId:journal.id,accountId:two.id,debit:'0.00',credit:'15.00',
+    }});
+    const valid=await snap(tx);
+    for(const [id,keys] of Object.entries({
+      Q01:['foreign_converted_order','missing_converted_order'],
+      A02:['accounts_reaching_cycle','depth_limit_hits'],
+      S01:['incomplete_source_pair','missing_source','foreign_source',
+        'posted_source_amount_mismatch','posted_source_line_mismatch'],
+      J03:['bad_header_balance','missing_lines','header_vs_lines_mismatch'],
+    })){
+      for(const key of keys)delta(baseline,valid,id,key,0);
+    }
+
+    // Single-column converted-order FK does not stop a foreign tenant.
+    await tx.quotation.update({where:{id:quote.id},data:{
+      convertedSalesOrderId:b.order.id,
+    }});
+    const foreignOrder=await snap(tx);
+    delta(valid,foreignOrder,'Q01','foreign_converted_order');
+    delta(valid,foreignOrder,'Q01','missing_converted_order',0);
+    await tx.quotation.update({where:{id:quote.id},data:{
+      convertedSalesOrderId:a.order.id,
+    }});
+
+    // A valid 2-level chain becomes a 2-node cycle, which A01's
+    // immediate self-parent check does NOT detect.
+    await tx.account.update({where:{id:one.id},data:{parentId:two.id}});
+    const cyclic=await snap(tx);
+    delta(valid,cyclic,'A02','accounts_reaching_cycle',2);
+    delta(valid,cyclic,'A02','depth_limit_hits',0);
+    delta(valid,cyclic,'A01','self_parent',0);
+    await tx.account.update({where:{id:one.id},data:{parentId:null}});
+    const restored=await snap(tx);
+    delta(valid,restored,'A02','accounts_reaching_cycle',0);
+
+    // A valid posted source points at the same-company invoice.
+    // The original schema permits a foreign or missing source ID,
+    // since the sourceType/sourceId polymorphic pair has no FK.
+    await tx.journalEntry.update({where:{id:journal.id},data:{
+      sourceId:b.invoice.id,
+    }});
+    const foreign=await snap(tx);
+    delta(valid,foreign,'S01','foreign_source');
+    delta(valid,foreign,'S01','missing_source',0);
+
+    await tx.journalEntry.update({where:{id:journal.id},data:{
+      sourceId:randomUUID(),
+    }});
+    const missing=await snap(tx);
+    delta(valid,missing,'S01','missing_source');
+    delta(valid,missing,'S01','foreign_source',0);
+
+    await tx.journalEntry.update({where:{id:journal.id},data:{
+      sourceId:null,
+    }});
+    const half=await snap(tx);
+    delta(valid,half,'S01','incomplete_source_pair');
+    await tx.journalEntry.update({where:{id:journal.id},data:{
+      sourceId:a.invoice.id,
+    }});
+
+    // The source's amount must match the source journal header.
+    await tx.salesInvoice.update({where:{id:a.invoice.id},data:{
+      totalAmount:'17.00',
+    }});
+    const badSource=await snap(tx);
+    delta(valid,badSource,'S01','posted_source_amount_mismatch');
+    delta(valid,badSource,'S01','posted_source_line_mismatch',0);
+    await tx.salesInvoice.update({where:{id:a.invoice.id},data:{
+      totalAmount:'15.00',
+    }});
+
+    // The posted journal header must reconcile with the physical lines.
+    await tx.journalLine.update({where:{id:debit.id},data:{
+      debit:'16.00',
+    }});
+    const badLines=await snap(tx);
+    delta(valid,badLines,'S01','posted_source_line_mismatch');
+    delta(valid,badLines,'J03','header_vs_lines_mismatch');
+    await tx.journalLine.update({where:{id:debit.id},data:{
+      debit:'15.00',
+    }});
+
+    // Only the review-only fault injection may drop the actual FK.
+    // Rollback of this same transaction restores that DDL.
+    const fk='quotations_convertedSalesOrderId_fkey';
+    const fkCount=await tx.$queryRawUnsafe(
+      "SELECT count(*)::integer AS n FROM pg_constraint "+
+      "WHERE conrelid='public.quotations'::regclass AND conname=$1",
+      fk);
+    assert.equal(fkCount[0].n,1);
+    await tx.$executeRawUnsafe(
+      'ALTER TABLE public.quotations DROP CONSTRAINT "'+fk+'"');
+    await tx.quotation.update({where:{id:quote.id},data:{
+      convertedSalesOrderId:randomUUID(),
+    }});
+    const orphan=await snap(tx);
+    delta(valid,orphan,'Q01','missing_converted_order');
+    delta(valid,orphan,'Q01','foreign_converted_order',0);
+    throw new Error(aborted);
+  },{timeout:40000,maxWait:5000}),new RegExp(aborted));
+
+  assert.deepEqual(await snap(prisma),baseline,
+    'All posted reconciliation, cycle and conversion counters must revert');
+  assert.equal(await prisma.company.count({where:{id:companyId}}),0);
+  const fk=await prisma.$queryRawUnsafe(
+    "SELECT count(*)::integer AS n FROM pg_constraint "+
+    "WHERE conrelid='public.quotations'::regclass "+
+    "AND conname='quotations_convertedSalesOrderId_fkey'");
+  assert.equal(fk[0].n,1,'Converted order FK must survive atomic rollback');
+  console.log('CI_SYNTHETIC_SOURCE_CYCLE converted=detected cycles=detected source=detected ledger=detected rollback=restored');
 });
